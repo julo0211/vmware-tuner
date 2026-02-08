@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -150,10 +151,11 @@ func (ft *FstabTuner) OptimizeEntry(entry *FstabEntry) bool {
 
 	// Rebuild options slice
 	if modified {
-		newOptions := []string{}
+		newOptions := make([]string, 0, len(options))
 		for opt := range options {
 			newOptions = append(newOptions, opt)
 		}
+		sort.Strings(newOptions)
 		entry.Options = newOptions
 	}
 

@@ -27,7 +27,7 @@ func (at *AuditTuner) RunAudit() error {
 	// 1. Check VM Tools (30 points)
 	tools := NewVMToolsTuner(true, at.Distro)
 	installed, updateAvailable, days, _ := tools.CheckUpdateStatus()
-	
+
 	if installed {
 		if !updateAvailable {
 			PrintSuccess("VMware Tools installed and up-to-date (+30)")
@@ -61,7 +61,7 @@ func (at *AuditTuner) RunAudit() error {
 		} else {
 			PrintWarning("I/O Scheduler not optimized (0/15)")
 		}
-		
+
 		if strings.Contains(cmdline, "transparent_hugepage=madvise") {
 			PrintSuccess("Memory pages optimized (+15)")
 			score += 15
@@ -98,9 +98,9 @@ func (at *AuditTuner) RunAudit() error {
 
 	fmt.Println()
 	PrintStep("Audit Result")
-	
+
 	fmt.Printf("Final Score: %d/%d\n", score, maxScore)
-	
+
 	if score == 100 {
 		PrintSuccess("System is fully optimized! 🚀")
 	} else if score >= 70 {
