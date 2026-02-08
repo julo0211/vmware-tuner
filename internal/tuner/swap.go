@@ -32,7 +32,7 @@ func (st *SwapTuner) Run() error {
 	PrintInfo("Running without swap can cause the OOM Killer to crash applications.")
 	fmt.Println()
 	fmt.Print("Create a 2GB swapfile? (y/n): ")
-	
+
 	var response string
 	fmt.Scanln(&response)
 	if response != "y" && response != "yes" {
@@ -71,7 +71,7 @@ func (st *SwapTuner) Run() error {
 	// 6. Persist in fstab
 	PrintInfo("Updating /etc/fstab...")
 	fstabEntry := fmt.Sprintf("%s none swap sw 0 0\n", swapFile)
-	
+
 	// Read fstab to check if already exists
 	content, _ := os.ReadFile("/etc/fstab")
 	if !strings.Contains(string(content), swapFile) {

@@ -91,10 +91,10 @@ func (dt *DebloatTuner) Apply(backup *BackupManager) error {
 
 	for _, svc := range services {
 		PrintInfo("Disabling %s...", svc.Name)
-		
+
 		// Stop
 		exec.Command("systemctl", "stop", svc.Name).Run()
-		
+
 		// Disable
 		if err := exec.Command("systemctl", "disable", svc.Name).Run(); err != nil {
 			PrintWarning("Failed to disable %s: %v", svc.Name, err)
@@ -119,14 +119,14 @@ func (dt *DebloatTuner) DisableServices(services []Service, backup *BackupManage
 
 	for _, svc := range services {
 		PrintInfo("Disabling %s...", svc.Name)
-		
+
 		if dt.DryRun {
 			continue
 		}
-		
+
 		// Stop
 		exec.Command("systemctl", "stop", svc.Name).Run()
-		
+
 		// Disable
 		if err := exec.Command("systemctl", "disable", svc.Name).Run(); err != nil {
 			PrintWarning("Failed to disable %s: %v", svc.Name, err)
