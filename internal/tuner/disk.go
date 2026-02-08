@@ -3,20 +3,21 @@ package tuner
 import (
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 )
 
 // DiskTuner handles disk expansion
 type DiskTuner struct {
-	Distro *DistroManager
+	Distro   *DistroManager
+	Executor CommandExecutor
 }
 
 // NewDiskTuner creates a new disk tuner
 func NewDiskTuner(distro *DistroManager) *DiskTuner {
 	return &DiskTuner{
-		Distro: distro,
+		Distro:   distro,
+		Executor: &RealExecutor{},
 	}
 }
 
@@ -47,7 +48,7 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	}
 
 	// 1. Check/Install dependencies (growpart)
-	if _, err := exec.LookPath("growpart"); err != nil {
+	if _, err := dt.Executor.LookPath("growpart"); err != nil {
 		PrintWarning("Outil 'growpart' manquant.")
 
 		if !hasInternet {
@@ -66,14 +67,13 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	// 2. Identify root device using lsblk JSON
 	PrintInfo("Analyse de la structure disque (JSON)...")
 
-	cmd := exec.Command("lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINT")
-	output, err := cmd.Output()
+	output, err := dt.Executor.RunSilent("lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINT")
 	if err != nil {
 		return fmt.Errorf("lsblk failed: %w", err)
 	}
 
 	var data LsblkOutput
-	if err := json.Unmarshal(output, &data); err != nil {
+	if err := json.Unmarshal([]byte(output), &data); err != nil {
 		return fmt.Errorf("failed to parse lsblk json: %w", err)
 	}
 
@@ -87,12 +87,12 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	// 3. Grow Partition
 	PrintInfo("Extension de la partition...")
 	// growpart /dev/sda 1
-	cmd = exec.Command("growpart", "/dev/"+diskName, partNum)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if strings.Contains(string(out), "NOCHANGE") {
+	out, err := dt.Executor.RunSilent("growpart", "/dev/"+diskName, partNum)
+	if err != nil {
+		if strings.Contains(out, "NOCHANGE") {
 			PrintSuccess("La partition est déjà à la taille maximale")
 		} else {
-			return fmt.Errorf("growpart failed: %v\nOutput: %s", err, string(out))
+			return fmt.Errorf("growpart failed: %v\nOutput: %s", err, out)
 		}
 	} else {
 		PrintSuccess("Partition étendue avec succès")
@@ -102,12 +102,11 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	PrintInfo("Redimensionnement du système de fichiers...")
 
 	// Detect FS Type
-	cmd = exec.Command("findmnt", "/", "-o", "FSTYPE", "-n")
-	out, err := cmd.Output()
+	out, err = dt.Executor.RunSilent("findmnt", "/", "-o", "FSTYPE", "-n")
 	if err != nil {
 		return fmt.Errorf("failed to detect fs type: %w", err)
 	}
-	fsType := strings.TrimSpace(string(out))
+	fsType := strings.TrimSpace(out)
 	PrintInfo("Type de FS: %s", fsType)
 
 	// Construct partition path for resize command
@@ -119,22 +118,27 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 		partPath += partNum
 	}
 
+	var cmdName string
+	var cmdArgs []string
+
 	if fsType == "ext4" {
-		cmd = exec.Command("resize2fs", partPath)
+		cmdName = "resize2fs"
+		cmdArgs = []string{partPath}
 	} else if fsType == "xfs" {
-		cmd = exec.Command("xfs_growfs", "/")
+		cmdName = "xfs_growfs"
+		cmdArgs = []string{"/"}
 	} else {
 		return fmt.Errorf("système de fichiers non supporté pour l'auto-resize: %s", fsType)
 	}
 
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("resize failed: %v\nOutput: %s", err, string(out))
+	if out, err := dt.Executor.RunSilent(cmdName, cmdArgs...); err != nil {
+		return fmt.Errorf("resize failed: %v\nOutput: %s", err, out)
 	}
 
 	PrintSuccess("Système de fichiers étendu avec succès !")
 
 	// Show new size
-	exec.Command("df", "-h", "/").Run()
+	dt.Executor.Run("df", "-h", "/")
 
 	return nil
 }

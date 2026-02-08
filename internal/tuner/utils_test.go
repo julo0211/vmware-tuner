@@ -3,6 +3,7 @@ package tuner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +46,18 @@ func TestIsVMware_Detection(t *testing.T) {
 	}
 	if isVM {
 		t.Error("IsVMware should return false when 'VMware' is NOT in product_name")
+	}
+}
+
+func verifyCall(t *testing.T, calls []string, expectedSubstring string) {
+	found := false
+	for _, call := range calls {
+		if strings.Contains(call, expectedSubstring) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("Expected call containing '%s', but got: %v", expectedSubstring, calls)
 	}
 }

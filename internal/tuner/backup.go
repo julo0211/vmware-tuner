@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -14,6 +13,7 @@ import (
 type BackupManager struct {
 	BackupDir string
 	Timestamp string
+	Executor  CommandExecutor
 }
 
 // ManifestEntry represents a single backed up file
@@ -37,6 +37,7 @@ func NewBackupManager() *BackupManager {
 	return &BackupManager{
 		BackupDir: backupDir,
 		Timestamp: timestamp,
+		Executor:  &RealExecutor{},
 	}
 }
 
@@ -165,16 +166,22 @@ func (bm *BackupManager) RestoreFromManifest() error {
 	}
 
 	// Trigger system reloads
-	exec.Command("systemctl", "daemon-reload").Run()
+	// Use default executor if nil (safety net for manual struct init)
+	exec := bm.Executor
+	if exec == nil {
+		exec = &RealExecutor{}
+	}
+
+	exec.Run("systemctl", "daemon-reload")
 	if _, err := os.Stat("/etc/default/grub"); err == nil {
 		if _, err := exec.LookPath("update-grub"); err == nil {
-			exec.Command("update-grub").Run()
+			exec.Run("update-grub")
 		} else {
 			// RHEL fallback logic if needed
-			exec.Command("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg").Run()
+			exec.Run("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")
 		}
 	}
-	exec.Command("sysctl", "--system").Run()
+	exec.Run("sysctl", "--system")
 
 	PrintSuccess("Restauration terminée.")
 	return nil

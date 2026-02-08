@@ -22,11 +22,8 @@ jobs:
           go-version: "1.21"
           cache: true
 
-      - name: Config golangci-lint
-        run: |
-          # Optional: Add .golangci.yml if you have specific rules
-          echo "run:
-            timeout: 5m" > .golangci.yml
+      - name: Run Tests
+        run: go test -v ./...
 
       - name: Run Linters
         uses: golangci/golangci-lint-action@v3

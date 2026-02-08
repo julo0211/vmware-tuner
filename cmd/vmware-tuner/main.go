@@ -557,6 +557,7 @@ func runRollbackInteractive() error {
 	bm := &tuner.BackupManager{
 		BackupDir: backupDir,
 		Timestamp: targetBackup,
+		Executor:  &tuner.RealExecutor{},
 	}
 
 	// Check if manifest exists
