@@ -27,7 +27,7 @@ func (ct *CleanerTuner) Run() error {
 	PrintInfo("  - Remove old crash dumps")
 	fmt.Println()
 	fmt.Print("Continue? (y/n): ")
-	
+
 	var response string
 	fmt.Scanln(&response)
 	if response != "y" && response != "yes" {

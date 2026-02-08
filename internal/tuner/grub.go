@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ func NewGrubTuner(dryRun bool, distro *DistroManager) *GrubTuner {
 	if distro != nil {
 		path = distro.GetGrubConfigPath()
 	}
-	
+
 	return &GrubTuner{
 		GrubPath: path,
 		DryRun:   dryRun,
@@ -32,15 +33,15 @@ func NewGrubTuner(dryRun bool, distro *DistroManager) *GrubTuner {
 // VMwareBootParams returns optimal boot parameters for VMware VMs
 func (gt *GrubTuner) VMwareBootParams() []string {
 	return []string{
-		"elevator=noop",                    // I/O scheduler for VMs
-		"transparent_hugepage=madvise",     // Reduce memory fragmentation
-		"vsyscall=emulate",                 // VMware compatibility
-		"clocksource=tsc",                  // Use TSC for time
-		"tsc=reliable",                     // Trust TSC
-		"intel_idle.max_cstate=0",          // Disable deep C-states
-		"processor.max_cstate=1",           // Keep CPU responsive
-		"nmi_watchdog=0",                   // Disable NMI watchdog (save CPU)
-		"pcie_aspm=off",                    // Disable PCIe power management
+		"elevator=noop",                         // I/O scheduler for VMs
+		"transparent_hugepage=madvise",          // Reduce memory fragmentation
+		"vsyscall=emulate",                      // VMware compatibility
+		"clocksource=tsc",                       // Use TSC for time
+		"tsc=reliable",                          // Trust TSC
+		"intel_idle.max_cstate=0",               // Disable deep C-states
+		"processor.max_cstate=1",                // Keep CPU responsive
+		"nmi_watchdog=0",                        // Disable NMI watchdog (save CPU)
+		"pcie_aspm=off",                         // Disable PCIe power management
 		"nvme_core.default_ps_max_latency_us=0", // Disable NVMe power save
 	}
 }
@@ -183,11 +184,12 @@ func (gt *GrubTuner) mergeParams(existing, new []string) []string {
 	}
 
 	// Convert back to slice
-	var result []string
+	result := make([]string, 0, len(paramMap))
 	for _, param := range paramMap {
 		result = append(result, param)
 	}
 
+	sort.Strings(result)
 	return result
 }
 
