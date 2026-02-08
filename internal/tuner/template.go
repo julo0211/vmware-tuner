@@ -23,11 +23,11 @@ func (tt *TemplateTuner) Run() error {
 	PrintWarning("The VM will be shut down immediately after.")
 	PrintWarning("DO NOT RUN THIS if you are not creating a template/golden image.")
 	fmt.Println()
-	
+
 	fmt.Print("Type 'SEAL' to continue: ")
 	var response string
 	fmt.Scanln(&response)
-	
+
 	if response != "SEAL" {
 		PrintInfo("Operation cancelled (Safety check failed)")
 		return nil
@@ -65,7 +65,7 @@ func (tt *TemplateTuner) Run() error {
 
 	PrintSuccess("System sealed successfully!")
 	PrintInfo("Shutting down in 3 seconds...")
-	
+
 	exec.Command("sleep", "3").Run()
 	exec.Command("poweroff").Run()
 

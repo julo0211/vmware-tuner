@@ -56,7 +56,7 @@ func (ht *HardwareTuner) Run() error {
 	// lspci is best, but might not be installed.
 	// Try installing pciutils if missing? No, read-only check shouldn't install stuff ideally.
 	// Let's try to detect via sysfs or dmesg
-	
+
 	// Check for vmw_pvscsi or nvme module
 	if out, err := exec.Command("lsmod").Output(); err == nil {
 		output := string(out)

@@ -47,7 +47,7 @@ func (ld *LogDoctorTuner) Run() error {
 		if len(lines) > 1000 {
 			start = len(lines) - 1000
 		}
-		
+
 		for i := start; i < len(lines); i++ {
 			line := lines[i]
 			for _, kw := range keywords {

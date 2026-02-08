@@ -26,7 +26,7 @@ func (st *SSHTuner) Run() error {
 	PrintWarning("⚠️  WARNING: Incorrect SSH configuration can lock you out!")
 	PrintWarning("Ensure you have console access (VMware Remote Console) or a backup session.")
 	fmt.Println()
-	
+
 	configPath := "/etc/ssh/sshd_config"
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		return fmt.Errorf("sshd_config not found at %s", configPath)
@@ -98,7 +98,7 @@ func (st *SSHTuner) Run() error {
 		PrintError("Configuration check FAILED: %v", err)
 		PrintInfo("Output: %s", string(output))
 		PrintWarning("Restoring backup immediately...")
-		
+
 		// Restore
 		backupPath := st.Backup.GetBackupPath("sshd_config")
 		exec.Command("cp", backupPath, configPath).Run()
