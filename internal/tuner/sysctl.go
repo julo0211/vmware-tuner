@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -169,18 +170,48 @@ func (st *SysctlTuner) ShowCurrent() error {
 	}
 
 	for _, param := range params {
-		cmd := exec.Command("sysctl", "-n", param)
-		output, err := cmd.Output()
+		value, err := readSysctl(param)
 		if err != nil {
-			PrintWarning("Could not read %s", param)
-			continue
+			// Fallback to sysctl command if direct read fails
+			cmd := exec.Command("sysctl", "-n", param)
+			output, cmdErr := cmd.Output()
+			if cmdErr != nil {
+				PrintWarning("Could not read %s", param)
+				continue
+			}
+			value = strings.TrimSpace(string(output))
 		}
 
-		value := strings.TrimSpace(string(output))
 		fmt.Printf("  %s = %s\n", param, value)
 	}
 
 	return nil
+}
+
+// sysctlBasePath is the base path for sysctl parameters in procfs
+// It is a variable to allow mocking in tests
+var sysctlBasePath = "/proc/sys"
+
+// readSysctl reads a sysctl parameter directly from /proc/sys
+// This avoids the overhead of exec.Command("sysctl")
+func readSysctl(param string) (string, error) {
+	// Convert param (e.g. vm.swappiness) to path (e.g. vm/swappiness)
+	relPath := strings.ReplaceAll(param, ".", "/")
+	fullPath := filepath.Join(sysctlBasePath, relPath)
+
+	// Security check: Prevent path traversal
+	// Ensure the resolved path is still inside sysctlBasePath
+	cleanBase := filepath.Clean(sysctlBasePath) + string(os.PathSeparator)
+	if !strings.HasPrefix(fullPath, cleanBase) {
+		return "", fmt.Errorf("invalid sysctl path traversal attempt: %s", fullPath)
+	}
+
+	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(content)), nil
 }
 
 // Verify checks if the sysctl configuration has been applied
