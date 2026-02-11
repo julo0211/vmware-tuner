@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // TemplateTuner handles VM sealing
@@ -45,13 +46,13 @@ func (tt *TemplateTuner) Run() error {
 
 	// 2. Remove SSH Host Keys
 	PrintInfo("Removing SSH Host Keys...")
-	exec.Command("rm", "-f", "/etc/ssh/ssh_host_*").Run()
+	tt.removeFilesByPattern("/etc/ssh/ssh_host_*")
 
 	// 3. Clean Logs
 	PrintInfo("Vacuuming logs...")
 	exec.Command("journalctl", "--vacuum-time=1s").Run()
-	exec.Command("rm", "-f", "/var/log/*.gz").Run()
-	exec.Command("rm", "-f", "/var/log/*.[0-9]").Run()
+	tt.removeFilesByPattern("/var/log/*.gz")
+	tt.removeFilesByPattern("/var/log/*.[0-9]")
 
 	// 4. Clean Bash History
 	PrintInfo("Clearing shell history...")
@@ -70,4 +71,20 @@ func (tt *TemplateTuner) Run() error {
 	exec.Command("poweroff").Run()
 
 	return nil
+}
+
+// removeFilesByPattern deletes files matching a glob pattern
+func (tt *TemplateTuner) removeFilesByPattern(pattern string) {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		PrintWarning("Invalid glob pattern '%s': %v", pattern, err)
+		return
+	}
+
+	for _, match := range matches {
+		if err := os.Remove(match); err != nil {
+			// Log but continue, similar to rm -f
+			PrintWarning("Failed to remove %s: %v", match, err)
+		}
+	}
 }
