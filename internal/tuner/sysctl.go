@@ -4,20 +4,23 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
 // SysctlTuner handles sysctl parameter tuning
 type SysctlTuner struct {
-	ConfigPath string
-	DryRun     bool
+	ConfigPath  string
+	DryRun      bool
+	ProcSysPath string // Root of sysctl parameters (usually /proc/sys)
 }
 
 // NewSysctlTuner creates a new sysctl tuner
 func NewSysctlTuner(dryRun bool) *SysctlTuner {
 	return &SysctlTuner{
-		ConfigPath: "/etc/sysctl.d/99-vmware-performance.conf",
-		DryRun:     dryRun,
+		ConfigPath:  "/etc/sysctl.d/99-vmware-performance.conf",
+		DryRun:      dryRun,
+		ProcSysPath: "/proc/sys",
 	}
 }
 
@@ -169,18 +172,37 @@ func (st *SysctlTuner) ShowCurrent() error {
 	}
 
 	for _, param := range params {
-		cmd := exec.Command("sysctl", "-n", param)
-		output, err := cmd.Output()
+		value, err := st.readSysctl(param)
 		if err != nil {
 			PrintWarning("Could not read %s", param)
 			continue
 		}
-
-		value := strings.TrimSpace(string(output))
 		fmt.Printf("  %s = %s\n", param, value)
 	}
 
 	return nil
+}
+
+// readSysctl reads a sysctl value directly from /proc/sys
+// Avoids exec.Command overhead
+func (st *SysctlTuner) readSysctl(param string) (string, error) {
+	// Security check: param must only contain alphanumeric, dot, underscore, hyphen
+	for _, r := range param {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
+			return "", fmt.Errorf("invalid sysctl parameter: %s", param)
+		}
+	}
+
+	// Convert parameter format (vm.swappiness) to path format (vm/swappiness)
+	relPath := strings.ReplaceAll(param, ".", "/")
+	fullPath := filepath.Join(st.ProcSysPath, relPath)
+
+	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(content)), nil
 }
 
 // Verify checks if the sysctl configuration has been applied
