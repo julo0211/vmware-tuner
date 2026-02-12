@@ -50,13 +50,12 @@ func (bm *BackupManager) Initialize() error {
 
 // BackupFile creates a backup of the specified file
 func (bm *BackupManager) BackupFile(filePath string) error {
-	// Check if source file exists
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		return nil
-	}
-
+	// Open source file directly (prevents TOCTOU)
 	source, err := os.Open(filePath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
 		return fmt.Errorf("failed to open source file %s: %w", filePath, err)
 	}
 	defer source.Close()
@@ -65,7 +64,8 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 	backupFileName := filepath.Base(filePath)
 	backupPath := filepath.Join(bm.BackupDir, backupFileName)
 
-	backup, err := os.Create(backupPath)
+	// Create backup file securely (O_EXCL prevents symlink attacks)
+	backup, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -75,10 +75,10 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	// Preserve permissions
-	sourceInfo, err := os.Stat(filePath)
+	// Preserve permissions using already opened file info
+	sourceInfo, err := source.Stat()
 	if err == nil {
-		os.Chmod(backupPath, sourceInfo.Mode())
+		backup.Chmod(sourceInfo.Mode())
 
 		// Update Manifest
 		if err := bm.AddEntry(filePath, backupFileName, sourceInfo); err != nil {
