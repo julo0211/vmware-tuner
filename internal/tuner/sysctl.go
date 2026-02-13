@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -169,18 +170,37 @@ func (st *SysctlTuner) ShowCurrent() error {
 	}
 
 	for _, param := range params {
-		cmd := exec.Command("sysctl", "-n", param)
-		output, err := cmd.Output()
+		// Optimization: Read directly from /proc/sys instead of spawning a process
+		value, err := readSysctl(param, "/proc/sys")
 		if err != nil {
-			PrintWarning("Could not read %s", param)
-			continue
+			// Fallback to sysctl command if direct read fails
+			cmd := exec.Command("sysctl", "-n", param)
+			output, cmdErr := cmd.Output()
+			if cmdErr != nil {
+				PrintWarning("Could not read %s", param)
+				continue
+			}
+			value = strings.TrimSpace(string(output))
 		}
 
-		value := strings.TrimSpace(string(output))
 		fmt.Printf("  %s = %s\n", param, value)
 	}
 
 	return nil
+}
+
+// readSysctl reads a kernel parameter directly from /proc/sys
+func readSysctl(param, root string) (string, error) {
+	// Convert param to path (e.g., vm.swappiness -> vm/swappiness)
+	relPath := strings.ReplaceAll(param, ".", "/")
+	fullPath := filepath.Join(root, relPath)
+
+	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(content)), nil
 }
 
 // Verify checks if the sysctl configuration has been applied
