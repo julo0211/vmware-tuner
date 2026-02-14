@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // TemplateTuner handles VM sealing
@@ -45,13 +46,19 @@ func (tt *TemplateTuner) Run() error {
 
 	// 2. Remove SSH Host Keys
 	PrintInfo("Removing SSH Host Keys...")
-	exec.Command("rm", "-f", "/etc/ssh/ssh_host_*").Run()
+	if err := removeFilesByPattern("/etc/ssh/ssh_host_*"); err != nil {
+		PrintWarning("Failed to remove SSH host keys: %v", err)
+	}
 
 	// 3. Clean Logs
 	PrintInfo("Vacuuming logs...")
 	exec.Command("journalctl", "--vacuum-time=1s").Run()
-	exec.Command("rm", "-f", "/var/log/*.gz").Run()
-	exec.Command("rm", "-f", "/var/log/*.[0-9]").Run()
+	if err := removeFilesByPattern("/var/log/*.gz"); err != nil {
+		PrintWarning("Failed to remove compressed logs: %v", err)
+	}
+	if err := removeFilesByPattern("/var/log/*.[0-9]"); err != nil {
+		PrintWarning("Failed to remove rotated logs: %v", err)
+	}
 
 	// 4. Clean Bash History
 	PrintInfo("Clearing shell history...")
@@ -69,5 +76,18 @@ func (tt *TemplateTuner) Run() error {
 	exec.Command("sleep", "3").Run()
 	exec.Command("poweroff").Run()
 
+	return nil
+}
+
+func removeFilesByPattern(pattern string) error {
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := os.Remove(f); err != nil {
+			PrintWarning("Failed to remove file %s: %v", f, err)
+		}
+	}
 	return nil
 }
