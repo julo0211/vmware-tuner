@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,46 @@ func NewLogDoctorTuner(distro *DistroManager) *LogDoctorTuner {
 	return &LogDoctorTuner{
 		Distro: distro,
 	}
+}
+
+// scanLogFile scans a log file for keywords and returns the last 5 occurrences of each keyword.
+// It performs a case-insensitive search.
+func scanLogFile(path string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	matches := make(map[string][]string)
+	scanner := bufio.NewScanner(file)
+
+	// Pre-process keywords to lowercase for optimization
+	kwLower := make([]string, len(keywords))
+	for i, kw := range keywords {
+		kwLower[i] = strings.ToLower(kw)
+	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineLower := strings.ToLower(line)
+
+		for i, kw := range keywords {
+			if strings.Contains(lineLower, kwLower[i]) {
+				matches[kw] = append(matches[kw], line)
+				// Keep only last 5
+				if len(matches[kw]) > 5 {
+					matches[kw] = matches[kw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	return matches, nil
 }
 
 // Run performs the log scan
@@ -67,15 +108,19 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		// Use native Go scanning for security and performance
+		matches, err := scanLogFile(logFile, keywords)
+		if err != nil {
+			PrintWarning("Failed to scan log file: %v", err)
+		} else {
+			for _, kw := range keywords {
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
