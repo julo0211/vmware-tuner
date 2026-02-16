@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,14 +10,23 @@ import (
 
 // LogDoctorTuner handles log scanning
 type LogDoctorTuner struct {
-	Distro *DistroManager
+	Distro  *DistroManager
+	LogPath string
 }
 
 // NewLogDoctorTuner creates a new log doctor
 func NewLogDoctorTuner(distro *DistroManager) *LogDoctorTuner {
-	return &LogDoctorTuner{
+	ld := &LogDoctorTuner{
 		Distro: distro,
 	}
+
+	if distro.Type == DistroRHEL {
+		ld.LogPath = "/var/log/messages"
+	} else {
+		ld.LogPath = "/var/log/syslog"
+	}
+
+	return ld
 }
 
 // Run performs the log scan
@@ -60,26 +70,51 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	// 2. Check System Log
-	logFile := "/var/log/syslog"
-	if ld.Distro.Type == DistroRHEL {
-		logFile = "/var/log/messages"
-	}
+	PrintInfo("Scanning system log (%s)...", ld.LogPath)
+	if file, err := os.Open(ld.LogPath); err == nil {
+		defer file.Close()
 
-	PrintInfo("Scanning system log (%s)...", logFile)
-	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
+		// Map to store up to 5 last matches per keyword
+		matches := make(map[string][]string)
+		scanner := bufio.NewScanner(file)
+
+		// Pre-compute lower case keywords for efficiency
+		lowerKeywords := make([]string, len(keywords))
+		for i, kw := range keywords {
+			lowerKeywords[i] = strings.ToLower(kw)
+		}
+
+		for scanner.Scan() {
+			line := scanner.Text()
+			lineLower := strings.ToLower(line)
+			for i, kw := range keywords {
+				if strings.Contains(lineLower, lowerKeywords[i]) {
+					// Append to slice
+					if len(matches[kw]) >= 5 {
+						// Shift left (drop oldest)
+						matches[kw] = matches[kw][1:]
+					}
+					matches[kw] = append(matches[kw], line)
+				}
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			PrintError("Error reading log file: %v", err)
+		}
+
+		// Print results in order of keywords
 		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+			if lines, ok := matches[kw]; ok && len(lines) > 0 {
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, line := range lines {
+					fmt.Println(line)
+				}
 				foundIssues = true
 			}
 		}
 	} else {
-		PrintInfo("Log file not found: %s", logFile)
+		PrintInfo("Log file not found: %s", ld.LogPath)
 	}
 
 	if !foundIssues {
