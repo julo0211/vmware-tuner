@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 )
 
 // TemplateTuner handles VM sealing
@@ -12,6 +14,23 @@ type TemplateTuner struct{}
 // NewTemplateTuner creates a new template tuner
 func NewTemplateTuner() *TemplateTuner {
 	return &TemplateTuner{}
+}
+
+// removeFilesByPattern removes files matching a glob pattern
+func (tt *TemplateTuner) removeFilesByPattern(pattern string) error {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return fmt.Errorf("failed to glob pattern %s: %w", pattern, err)
+	}
+
+	for _, match := range matches {
+		if err := os.Remove(match); err != nil {
+			PrintWarning("Failed to remove %s: %v", match, err)
+		} else {
+			PrintInfo("Removed: %s", match)
+		}
+	}
+	return nil
 }
 
 // Run performs the sealing process
@@ -45,18 +64,18 @@ func (tt *TemplateTuner) Run() error {
 
 	// 2. Remove SSH Host Keys
 	PrintInfo("Removing SSH Host Keys...")
-	exec.Command("rm", "-f", "/etc/ssh/ssh_host_*").Run()
+	tt.removeFilesByPattern("/etc/ssh/ssh_host_*")
 
 	// 3. Clean Logs
 	PrintInfo("Vacuuming logs...")
 	exec.Command("journalctl", "--vacuum-time=1s").Run()
-	exec.Command("rm", "-f", "/var/log/*.gz").Run()
-	exec.Command("rm", "-f", "/var/log/*.[0-9]").Run()
+	tt.removeFilesByPattern("/var/log/*.gz")
+	tt.removeFilesByPattern("/var/log/*.[0-9]")
 
 	// 4. Clean Bash History
 	PrintInfo("Clearing shell history...")
 	os.Remove("/root/.bash_history")
-	exec.Command("history", "-c").Run()
+	// exec.Command("history", "-c").Run() // Removed: history is a shell builtin and cannot be executed this way
 
 	// 5. Clean Package Cache (Reuse logic if possible, but simple command here is fine)
 	PrintInfo("Cleaning package cache...")
@@ -66,7 +85,7 @@ func (tt *TemplateTuner) Run() error {
 	PrintSuccess("System sealed successfully!")
 	PrintInfo("Shutting down in 3 seconds...")
 
-	exec.Command("sleep", "3").Run()
+	time.Sleep(3 * time.Second)
 	exec.Command("poweroff").Run()
 
 	return nil
