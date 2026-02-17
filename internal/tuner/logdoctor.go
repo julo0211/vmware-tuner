@@ -1,7 +1,9 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -9,14 +11,24 @@ import (
 
 // LogDoctorTuner handles log scanning
 type LogDoctorTuner struct {
-	Distro *DistroManager
+	Distro  *DistroManager
+	LogPath string
 }
 
 // NewLogDoctorTuner creates a new log doctor
 func NewLogDoctorTuner(distro *DistroManager) *LogDoctorTuner {
-	return &LogDoctorTuner{
+	ld := &LogDoctorTuner{
 		Distro: distro,
 	}
+
+	// Set default log path
+	if distro.Type == DistroRHEL {
+		ld.LogPath = "/var/log/messages"
+	} else {
+		ld.LogPath = "/var/log/syslog"
+	}
+
+	return ld
 }
 
 // Run performs the log scan
@@ -39,47 +51,56 @@ func (ld *LogDoctorTuner) Run() error {
 
 	// 1. Check dmesg (Kernel Ring Buffer)
 	PrintInfo("Scanning kernel ring buffer (dmesg)...")
-	out, err := exec.Command("dmesg").Output()
-	if err == nil {
-		lines := strings.Split(string(out), "\n")
-		// Check last 1000 lines to avoid noise from boot time if uptime is long
-		start := 0
-		if len(lines) > 1000 {
-			start = len(lines) - 1000
-		}
 
-		for i := start; i < len(lines); i++ {
-			line := lines[i]
+	// Use stream processing for dmesg to avoid loading entire output into RAM
+	// We only care about the last 1000 lines to avoid boot-time noise
+	dmesgCmd := exec.Command("dmesg")
+	stdout, err := dmesgCmd.StdoutPipe()
+	if err == nil {
+		if err := dmesgCmd.Start(); err == nil {
+			// Read last 1000 lines from stream
+			lines, err := readLastNLines(stdout, 1000)
+			if err == nil {
+				// Scan these lines for keywords
+				for _, line := range lines {
+					for _, kw := range keywords {
+						if strings.Contains(line, kw) {
+							PrintWarning("Found in dmesg: %s", line)
+							foundIssues = true
+						}
+					}
+				}
+			}
+			// Wait for command to finish (ignore exit code as dmesg might fail if pipe closed early?)
+			// Actually we read until EOF so dmesg should be done or close to it.
+			_ = dmesgCmd.Wait()
+		}
+	} else {
+		// Fallback or error handling? Original code ignored error silently if Exec failed
+	}
+
+	// 2. Check System Log
+	PrintInfo("Scanning system log (%s)...", ld.LogPath)
+
+	file, err := os.Open(ld.LogPath)
+	if err == nil {
+		defer file.Close()
+
+		// Scan file using buffered I/O, avoiding grep/tail processes
+		matches, err := scanStream(file, keywords, 5)
+		if err == nil {
 			for _, kw := range keywords {
-				if strings.Contains(line, kw) {
-					PrintWarning("Found in dmesg: %s", line)
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
 					foundIssues = true
 				}
 			}
 		}
-	}
-
-	// 2. Check System Log
-	logFile := "/var/log/syslog"
-	if ld.Distro.Type == DistroRHEL {
-		logFile = "/var/log/messages"
-	}
-
-	PrintInfo("Scanning system log (%s)...", logFile)
-	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
-			}
-		}
 	} else {
-		PrintInfo("Log file not found: %s", logFile)
+		PrintInfo("Log file not found: %s", ld.LogPath)
 	}
 
 	if !foundIssues {
@@ -90,4 +111,63 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// scanStream reads from reader and returns last maxMatches lines containing any keyword
+func scanStream(r io.Reader, keywords []string, maxMatches int) (map[string][]string, error) {
+	scanner := bufio.NewScanner(r)
+	results := make(map[string][]string)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		for _, kw := range keywords {
+			if strings.Contains(line, kw) {
+				if _, exists := results[kw]; !exists {
+					results[kw] = make([]string, 0, maxMatches)
+				}
+
+				// Append to slice, keeping only last maxMatches
+				if len(results[kw]) < maxMatches {
+					results[kw] = append(results[kw], line)
+				} else {
+					// Shift to make room.
+					// Note: simpler approach than ring buffer for small N
+					copy(results[kw], results[kw][1:])
+					results[kw][maxMatches-1] = line
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// readLastNLines reads from reader and returns the last n lines using a ring buffer
+func readLastNLines(r io.Reader, n int) ([]string, error) {
+	scanner := bufio.NewScanner(r)
+	ringBuffer := make([]string, n)
+	count := 0
+
+	for scanner.Scan() {
+		ringBuffer[count%n] = scanner.Text()
+		count++
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	// Reconstruct the ordered slice
+	result := make([]string, 0, n)
+	if count < n {
+		result = ringBuffer[:count]
+	} else {
+		start := count % n
+		result = append(result, ringBuffer[start:]...)
+		result = append(result, ringBuffer[:start]...)
+	}
+	return result, nil
 }
