@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,15 +68,19 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		matches, err := ld.ScanLog(logFile, keywords)
+		if err != nil {
+			PrintError("Failed to scan log file: %v", err)
+		} else {
+			// Report results in original order
+			for _, kw := range keywords {
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
@@ -90,4 +95,44 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// ScanLog scans a log file for keywords and returns matching lines (last 5 per keyword)
+func (ld *LogDoctorTuner) ScanLog(logFile string, keywords []string) (map[string][]string, error) {
+	f, err := os.Open(logFile)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	// Prepare keywords (lowercase)
+	matches := make(map[string][]string)
+	lowerKeywords := make([]string, len(keywords))
+	for i, kw := range keywords {
+		lowerKeywords[i] = strings.ToLower(kw)
+		matches[kw] = []string{}
+	}
+
+	// Scan file once (efficient)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineLower := strings.ToLower(line)
+		for i, kwLower := range lowerKeywords {
+			if strings.Contains(lineLower, kwLower) {
+				// Append to matches, keep only last 5
+				originalKw := keywords[i]
+				matches[originalKw] = append(matches[originalKw], line)
+				if len(matches[originalKw]) > 5 {
+					matches[originalKw] = matches[originalKw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return matches, err
+	}
+
+	return matches, nil
 }
