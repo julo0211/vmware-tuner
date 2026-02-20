@@ -1,9 +1,11 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 )
 
@@ -67,16 +69,26 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+		// Use Go native scan for efficiency (single pass vs multiple grep calls)
+		results, err := ld.ScanLog(logFile, keywords)
+		if err == nil && len(results) > 0 {
+			// Sort keys for deterministic output
+			keys := make([]string, 0, len(results))
+			for k := range results {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+
+			for _, kw := range keys {
+				lines := results[kw]
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, line := range lines {
+					fmt.Println(line)
+				}
 				foundIssues = true
 			}
+		} else if err != nil {
+			PrintWarning("Failed to scan log file: %v", err)
 		}
 	} else {
 		PrintInfo("Log file not found: %s", logFile)
@@ -90,4 +102,50 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// ScanLog reads a file and finds the last 5 occurrences of each keyword
+// It is more efficient than running multiple grep commands as it reads the file once
+func (ld *LogDoctorTuner) ScanLog(path string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	// Prepare results map
+	results := make(map[string][]string)
+	// Cache lowercased keywords for case-insensitive search
+	lowerKeywords := make([]string, len(keywords))
+	for i, kw := range keywords {
+		lowerKeywords[i] = strings.ToLower(kw)
+	}
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineLower := strings.ToLower(line)
+
+		for i, kwLower := range lowerKeywords {
+			if strings.Contains(lineLower, kwLower) {
+				originalKw := keywords[i]
+				results[originalKw] = append(results[originalKw], line)
+				// Keep only last 5
+				if len(results[originalKw]) > 5 {
+					results[originalKw] = results[originalKw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	// Filter out empty results (though map logic handles this naturally, we return what we found)
+	if len(results) == 0 {
+		return nil, nil
+	}
+
+	return results, nil
 }
