@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 )
 
 // TemplateTuner handles VM sealing
@@ -45,18 +47,19 @@ func (tt *TemplateTuner) Run() error {
 
 	// 2. Remove SSH Host Keys
 	PrintInfo("Removing SSH Host Keys...")
-	exec.Command("rm", "-f", "/etc/ssh/ssh_host_*").Run()
+	removeFilesByPattern("/etc/ssh/ssh_host_*")
 
 	// 3. Clean Logs
 	PrintInfo("Vacuuming logs...")
 	exec.Command("journalctl", "--vacuum-time=1s").Run()
-	exec.Command("rm", "-f", "/var/log/*.gz").Run()
-	exec.Command("rm", "-f", "/var/log/*.[0-9]").Run()
+	removeFilesByPattern("/var/log/*.gz")
+	removeFilesByPattern("/var/log/*.[0-9]")
 
 	// 4. Clean Bash History
 	PrintInfo("Clearing shell history...")
 	os.Remove("/root/.bash_history")
-	exec.Command("history", "-c").Run()
+	// history -c is a shell builtin and cannot be executed this way.
+	// Clearing .bash_history is sufficient for persistent history.
 
 	// 5. Clean Package Cache (Reuse logic if possible, but simple command here is fine)
 	PrintInfo("Cleaning package cache...")
@@ -66,8 +69,25 @@ func (tt *TemplateTuner) Run() error {
 	PrintSuccess("System sealed successfully!")
 	PrintInfo("Shutting down in 3 seconds...")
 
-	exec.Command("sleep", "3").Run()
+	time.Sleep(3 * time.Second)
 	exec.Command("poweroff").Run()
 
+	return nil
+}
+
+// removeFilesByPattern removes files matching the glob pattern using native Go functions.
+// It mimics 'rm -f' behavior (no error if no match).
+func removeFilesByPattern(pattern string) error {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		// Glob error (e.g. bad pattern)
+		return err
+	}
+	for _, f := range matches {
+		if err := os.Remove(f); err != nil {
+			// Log warning but continue, similar to rm -f
+			PrintWarning("Failed to remove %s: %v", f, err)
+		}
+	}
 	return nil
 }
