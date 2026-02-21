@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,15 +68,19 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		// Use native Go scanner for efficiency (single pass, no external processes)
+		results, err := ld.ScanLog(logFile, keywords)
+		if err != nil {
+			PrintWarning("Failed to scan log file: %v", err)
+		} else {
+			for _, kw := range keywords {
+				if lines, ok := results[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
@@ -90,4 +95,50 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// ScanLog scans a log file efficiently for keywords, returning the last 5 matches for each.
+// It avoids spawning external grep processes and reads the file only once.
+func (ld *LogDoctorTuner) ScanLog(path string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open log file: %w", err)
+	}
+	defer file.Close()
+
+	// Pre-lowercase keywords for case-insensitive matching
+	lowerKeywords := make(map[string]string) // lower -> original
+	for _, kw := range keywords {
+		lowerKeywords[strings.ToLower(kw)] = kw
+	}
+
+	results := make(map[string][]string)
+	scanner := bufio.NewScanner(file)
+
+	// Increase buffer size if needed, but default 64k is usually fine for log lines
+	// scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		lowerLine := strings.ToLower(line)
+
+		for lkw, originalKw := range lowerKeywords {
+			if strings.Contains(lowerLine, lkw) {
+				// Append and keep only last 5
+				matches := results[originalKw]
+				matches = append(matches, line)
+				if len(matches) > 5 {
+					// Remove first element to keep last 5
+					matches = matches[1:]
+				}
+				results[originalKw] = matches
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("error reading log file: %w", err)
+	}
+
+	return results, nil
 }
