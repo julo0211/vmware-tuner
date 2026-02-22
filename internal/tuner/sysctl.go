@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -169,18 +170,43 @@ func (st *SysctlTuner) ShowCurrent() error {
 	}
 
 	for _, param := range params {
-		cmd := exec.Command("sysctl", "-n", param)
-		output, err := cmd.Output()
+		value, err := readSysctl("/proc/sys", param)
 		if err != nil {
 			PrintWarning("Could not read %s", param)
 			continue
 		}
 
-		value := strings.TrimSpace(string(output))
 		fmt.Printf("  %s = %s\n", param, value)
 	}
 
 	return nil
+}
+
+// readSysctl reads a sysctl value from the /proc filesystem
+// This avoids spawning external processes (sysctl command)
+func readSysctl(root, param string) (string, error) {
+	// Security check: param must not contain path separators or parent directory references
+	if strings.ContainsAny(param, "/\\") || strings.Contains(param, "..") {
+		return "", fmt.Errorf("invalid sysctl parameter: %s", param)
+	}
+
+	relPath := strings.ReplaceAll(param, ".", "/")
+	fullPath := filepath.Join(root, relPath)
+
+	// Ensure the path is within the root directory (prevent traversal)
+	// This is redundant given the check above but adds defense-in-depth
+	cleanRoot := filepath.Clean(root)
+	cleanPath := filepath.Clean(fullPath)
+	if !strings.HasPrefix(cleanPath, cleanRoot) {
+		return "", fmt.Errorf("path traversal attempt detected")
+	}
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(data)), nil
 }
 
 // Verify checks if the sysctl configuration has been applied
