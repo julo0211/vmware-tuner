@@ -61,11 +61,18 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 	}
 	defer source.Close()
 
+	// Get file info from open handle to avoid TOCTOU
+	sourceInfo, err := source.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat source file: %w", err)
+	}
+
 	// Create backup filename
 	backupFileName := filepath.Base(filePath)
 	backupPath := filepath.Join(bm.BackupDir, backupFileName)
 
-	backup, err := os.Create(backupPath)
+	// Use O_EXCL to prevent race conditions and ensure new file creation
+	backup, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -75,15 +82,14 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	// Preserve permissions
-	sourceInfo, err := os.Stat(filePath)
-	if err == nil {
-		os.Chmod(backupPath, sourceInfo.Mode())
+	// Preserve permissions using the file handle
+	if err := backup.Chmod(sourceInfo.Mode()); err != nil {
+		PrintWarning("Failed to preserve permissions for %s: %v", backupPath, err)
+	}
 
-		// Update Manifest
-		if err := bm.AddEntry(filePath, backupFileName, sourceInfo); err != nil {
-			PrintWarning("Failed to update manifest: %v", err)
-		}
+	// Update Manifest
+	if err := bm.AddEntry(filePath, backupFileName, sourceInfo); err != nil {
+		PrintWarning("Failed to update manifest: %v", err)
 	}
 
 	return nil
@@ -117,7 +123,8 @@ func (bm *BackupManager) AddEntry(original, backupName string, info os.FileInfo)
 		return fmt.Errorf("failed to marshal manifest: %w", err)
 	}
 
-	return os.WriteFile(manifestPath, newData, 0644)
+	// Write manifest with restrictive permissions
+	return os.WriteFile(manifestPath, newData, 0600)
 }
 
 // RestoreFromManifest restores files based on the manifest.json
