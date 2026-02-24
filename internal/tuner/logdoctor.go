@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -61,21 +62,26 @@ func (ld *LogDoctorTuner) Run() error {
 
 	// 2. Check System Log
 	logFile := "/var/log/syslog"
-	if ld.Distro.Type == DistroRHEL {
+	if ld.Distro != nil && ld.Distro.Type == DistroRHEL {
 		logFile = "/var/log/messages"
 	}
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		// Use native Go scanning for efficiency and safety
+		matches, err := ld.ScanLog(logFile, keywords)
+		if err != nil {
+			PrintError("Failed to scan log file: %v", err)
+		} else {
+			// Iterate over keywords to display results in defined order
+			for _, kw := range keywords {
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
@@ -90,4 +96,55 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// ScanLog reads the file at logPath and returns the last 5 occurrences of any keyword.
+// It uses buffered I/O to avoid loading the entire file into memory and avoids
+// spawning external processes (grep/tail) for performance and security.
+func (ld *LogDoctorTuner) ScanLog(logPath string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(logPath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	// Prepare result map
+	results := make(map[string][]string)
+
+	// Pre-calculate lowercased keywords to avoid repeated allocation in hot loop
+	type scanTarget struct {
+		original string
+		lower    string
+	}
+	targets := make([]scanTarget, len(keywords))
+	for i, kw := range keywords {
+		targets[i] = scanTarget{
+			original: kw,
+			lower:    strings.ToLower(kw),
+		}
+	}
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineLower := strings.ToLower(line)
+
+		for _, target := range targets {
+			// Case-insensitive check using pre-calculated lowercased keyword
+			if strings.Contains(lineLower, target.lower) {
+				kw := target.original
+				// Append and keep only last 5
+				results[kw] = append(results[kw], line)
+				if len(results[kw]) > 5 {
+					results[kw] = results[kw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
 }
