@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,15 +68,19 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		// Native Go scanning (faster than grep)
+		matches, err := ld.scanLogFile(logFile, keywords)
+		if err != nil {
+			PrintWarning("Failed to scan log file: %v", err)
+		} else {
+			for _, kw := range keywords {
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
@@ -90,4 +95,43 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// scanLogFile scans a log file for keywords and returns the last 5 matches for each keyword
+func (ld *LogDoctorTuner) scanLogFile(path string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	// Pre-process keywords to lowercase for case-insensitive matching
+	lowerKeywords := make(map[string]string)
+	for _, kw := range keywords {
+		lowerKeywords[kw] = strings.ToLower(kw)
+	}
+
+	results := make(map[string][]string)
+	scanner := bufio.NewScanner(file)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineLower := strings.ToLower(line)
+
+		for kw, kwLower := range lowerKeywords {
+			if strings.Contains(lineLower, kwLower) {
+				results[kw] = append(results[kw], line)
+				// Keep only the last 5 matches
+				if len(results[kw]) > 5 {
+					results[kw] = results[kw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
 }
