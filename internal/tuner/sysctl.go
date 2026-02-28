@@ -131,9 +131,21 @@ func (st *SysctlTuner) Apply(backup *BackupManager) error {
 		return nil
 	}
 
-	// Write configuration file
-	if err := os.WriteFile(st.ConfigPath, []byte(config), 0644); err != nil {
+	// Write configuration file securely (mitigate TOCTOU)
+	_ = os.Remove(st.ConfigPath) // Remove if exists to prevent symlink attacks
+
+	f, err := os.OpenFile(st.ConfigPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_TRUNC, 0644)
+	if err != nil {
+		return fmt.Errorf("failed to open sysctl config for writing: %w", err)
+	}
+
+	if _, err := f.Write([]byte(config)); err != nil {
+		f.Close()
 		return fmt.Errorf("failed to write sysctl config: %w", err)
+	}
+
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to close sysctl config: %w", err)
 	}
 
 	PrintSuccess("Created %s", st.ConfigPath)
