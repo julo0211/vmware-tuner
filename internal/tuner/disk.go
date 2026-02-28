@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// Hoist regex compilation to package level to avoid compiling on every function call
+var digitRe = regexp.MustCompile(`\d+`)
+
 // DiskTuner handles disk expansion
 type DiskTuner struct {
 	Distro *DistroManager
@@ -187,8 +190,7 @@ func (dt *DiskTuner) extractPartitionNumber(disk, partition string) string {
 	}
 
 	// Extract digits
-	re := regexp.MustCompile(`\d+`)
-	match := re.FindString(suffix)
+	match := digitRe.FindString(suffix)
 	if match != "" {
 		return match
 	}
