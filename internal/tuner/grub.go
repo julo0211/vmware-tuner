@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -62,18 +61,22 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 		line := scanner.Text()
 		lines = append(lines, line)
 
+		trimmed := strings.TrimSpace(line)
+
 		// Parse key=value pairs
-		if strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "=") {
+		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "=") {
 			continue
 		}
 
 		// Match GRUB_* variables
-		re := regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
-		matches := re.FindStringSubmatch(strings.TrimSpace(line))
-		if len(matches) == 3 {
-			key := matches[1]
-			value := strings.Trim(matches[2], `"`)
-			config[key] = value
+		parts := strings.SplitN(trimmed, "=", 2)
+		if len(parts) == 2 {
+			key := parts[0]
+			// Ensure key matches A-Z_ convention roughly
+			if strings.HasPrefix(key, "GRUB_") {
+				value := strings.Trim(parts[1], `"`)
+				config[key] = value
+			}
 		}
 	}
 
@@ -196,10 +199,9 @@ func (gt *GrubTuner) mergeParams(existing, new []string) []string {
 // updateGrubLines updates GRUB_CMDLINE_LINUX_DEFAULT in the config lines
 func (gt *GrubTuner) updateGrubLines(lines []string, newCmdline string) []string {
 	var newLines []string
-	re := regexp.MustCompile(`^GRUB_CMDLINE_LINUX_DEFAULT=`)
 
 	for _, line := range lines {
-		if re.MatchString(strings.TrimSpace(line)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "GRUB_CMDLINE_LINUX_DEFAULT=") {
 			newLines = append(newLines, fmt.Sprintf(`GRUB_CMDLINE_LINUX_DEFAULT="%s"`, newCmdline))
 		} else {
 			newLines = append(newLines, line)

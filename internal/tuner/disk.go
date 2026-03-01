@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"strings"
 )
 
@@ -187,10 +186,18 @@ func (dt *DiskTuner) extractPartitionNumber(disk, partition string) string {
 	}
 
 	// Extract digits
-	re := regexp.MustCompile(`\d+`)
-	match := re.FindString(suffix)
-	if match != "" {
-		return match
+	var match strings.Builder
+	for _, r := range suffix {
+		if r >= '0' && r <= '9' {
+			match.WriteRune(r)
+		} else if match.Len() > 0 {
+			// Stop at first non-digit after finding digits
+			break
+		}
+	}
+
+	if match.Len() > 0 {
+		return match.String()
 	}
 
 	return "1" // Fallback
