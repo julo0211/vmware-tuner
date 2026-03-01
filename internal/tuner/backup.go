@@ -65,7 +65,7 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 	backupFileName := filepath.Base(filePath)
 	backupPath := filepath.Join(bm.BackupDir, backupFileName)
 
-	backup, err := os.Create(backupPath)
+	backup, err := os.OpenFile(backupPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -76,9 +76,9 @@ func (bm *BackupManager) BackupFile(filePath string) error {
 	}
 
 	// Preserve permissions
-	sourceInfo, err := os.Stat(filePath)
+	sourceInfo, err := source.Stat()
 	if err == nil {
-		os.Chmod(backupPath, sourceInfo.Mode())
+		backup.Chmod(sourceInfo.Mode())
 
 		// Update Manifest
 		if err := bm.AddEntry(filePath, backupFileName, sourceInfo); err != nil {
@@ -117,7 +117,7 @@ func (bm *BackupManager) AddEntry(original, backupName string, info os.FileInfo)
 		return fmt.Errorf("failed to marshal manifest: %w", err)
 	}
 
-	return os.WriteFile(manifestPath, newData, 0644)
+	return os.WriteFile(manifestPath, newData, 0600)
 }
 
 // RestoreFromManifest restores files based on the manifest.json
@@ -147,8 +147,11 @@ func (bm *BackupManager) RestoreFromManifest() error {
 			continue
 		}
 
-		// Open dest with truncation
-		dest, err := os.OpenFile(destPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, entry.Mode)
+		// Remove destination to prevent TOCTOU symlink attacks
+		os.Remove(destPath)
+
+		// Open dest with O_EXCL to ensure safe creation
+		dest, err := os.OpenFile(destPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, entry.Mode)
 		if err != nil {
 			src.Close()
 			PrintError("Impossible d'écrire sur la destination %s: %v", destPath, err)
