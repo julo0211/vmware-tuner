@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,14 +68,15 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
+		// Use native Go scanning for efficiency and to prevent command injection
+		results := scanLogFile(logFile, keywords)
+
 		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+			if lines, ok := results[strings.ToLower(kw)]; ok && len(lines) > 0 {
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, line := range lines {
+					fmt.Println(line)
+				}
 				foundIssues = true
 			}
 		}
@@ -90,4 +92,40 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// scanLogFile single-pass scans a log file for specific keywords case-insensitively,
+// keeping only the last 5 occurrences to avoid memory bloat.
+func scanLogFile(logFile string, keywords []string) map[string][]string {
+	results := make(map[string][]string)
+
+	f, err := os.Open(logFile)
+	if err != nil {
+		return results
+	}
+	defer f.Close()
+
+	// Pre-lowercase keywords for faster matching
+	lowerKeywords := make([]string, len(keywords))
+	for i, kw := range keywords {
+		lowerKeywords[i] = strings.ToLower(kw)
+	}
+
+	// Create a new scanner
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := scanner.Text()
+		lowerLine := strings.ToLower(line)
+
+		for _, lowerKw := range lowerKeywords {
+			if strings.Contains(lowerLine, lowerKw) {
+				results[lowerKw] = append(results[lowerKw], line)
+				if len(results[lowerKw]) > 5 {
+					results[lowerKw] = results[lowerKw][1:]
+				}
+			}
+		}
+	}
+
+	return results
 }
