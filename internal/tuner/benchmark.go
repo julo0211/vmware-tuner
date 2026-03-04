@@ -56,7 +56,6 @@ func (bt *BenchmarkTuner) Run(hasInternet bool) error {
 	PrintInfo("Downloading 100MB test file (will be deleted immediately)...")
 
 	url := "http://speedtest.tele2.net/100MB.zip" // Reliable public speedtest file
-	tmpFile := "/tmp/vmware-tuner-speedtest.tmp"
 
 	// START TIMER
 	start := time.Now()
@@ -67,10 +66,11 @@ func (bt *BenchmarkTuner) Run(hasInternet bool) error {
 	}
 	defer resp.Body.Close()
 
-	out, err := os.Create(tmpFile)
+	out, err := os.CreateTemp("", "vmware-tuner-speedtest-*.tmp")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %v", err)
 	}
+	tmpFile := out.Name()
 
 	// CRITICAL: Ensure file is deleted
 	defer func() {
