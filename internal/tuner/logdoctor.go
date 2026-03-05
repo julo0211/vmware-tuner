@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,15 +68,18 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
-				foundIssues = true
+		matches, err := scanLogFile(logFile, keywords)
+		if err != nil {
+			PrintWarning("Failed to scan log file: %v", err)
+		} else {
+			for _, kw := range keywords {
+				if lines, ok := matches[kw]; ok && len(lines) > 0 {
+					PrintWarning("Found '%s' errors:", kw)
+					for _, line := range lines {
+						fmt.Println(line)
+					}
+					foundIssues = true
+				}
 			}
 		}
 	} else {
@@ -90,4 +94,45 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// scanLogFile securely scans a log file for the given keywords.
+// It returns a map of keyword to the last 5 matching lines.
+// This native Go implementation replaces the previous insecure shell exec ("grep").
+func scanLogFile(path string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	// Pre-lowercase keywords for case-insensitive matching outside loop
+	// to improve performance
+	lowerKeywords := make(map[string]string)
+	for _, kw := range keywords {
+		lowerKeywords[strings.ToLower(kw)] = kw
+	}
+
+	matches := make(map[string][]string)
+	scanner := bufio.NewScanner(file)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		lowerLine := strings.ToLower(line)
+		for lowerKw, origKw := range lowerKeywords {
+			if strings.Contains(lowerLine, lowerKw) {
+				matches[origKw] = append(matches[origKw], line)
+				if len(matches[origKw]) > 5 {
+					// Keep only the last 5
+					matches[origKw] = matches[origKw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	return matches, nil
 }
