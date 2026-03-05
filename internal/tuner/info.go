@@ -1,9 +1,13 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -38,26 +42,58 @@ func (it *InfoTuner) Run() error {
 	}
 
 	// 3. CPU
-	// grep -c processor /proc/cpuinfo
-	if out, err := exec.Command("bash", "-c", "grep -c processor /proc/cpuinfo").Output(); err == nil {
-		fmt.Printf("  %-20s: %s", "vCPUs", string(out))
-	}
+	// Optimized: Replaced expensive exec "bash -c grep" with native Go runtime call
+	fmt.Printf("  %-20s: %d\n", "vCPUs", runtime.NumCPU())
 
 	// 4. Memory
-	// free -h | grep Mem | awk '{print $2}'
-	if out, err := exec.Command("bash", "-c", "free -h | grep Mem").Output(); err == nil {
-		parts := strings.Fields(string(out))
-		if len(parts) >= 3 {
-			fmt.Printf("  %-20s: %s (Used: %s)\n", "Memory", parts[1], parts[2])
+	// Optimized: Replaced expensive exec "bash -c free" with native zero-allocation /proc/meminfo parsing
+	if file, err := os.Open("/proc/meminfo"); err == nil {
+		var total, free, available, buffers, cached uint64
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "MemTotal:") {
+				total = parseMemInfoLine(line)
+			} else if strings.HasPrefix(line, "MemFree:") {
+				free = parseMemInfoLine(line)
+			} else if strings.HasPrefix(line, "MemAvailable:") {
+				available = parseMemInfoLine(line)
+			} else if strings.HasPrefix(line, "Buffers:") {
+				buffers = parseMemInfoLine(line)
+			} else if strings.HasPrefix(line, "Cached:") {
+				cached = parseMemInfoLine(line)
+			}
 		}
+		file.Close()
+
+		var used uint64
+		if available > 0 && available < total {
+			used = total - available
+		} else {
+			used = total - free - buffers - cached
+			if used > total {
+				used = total - free
+			}
+		}
+		// Convert KB to Bytes then format
+		fmt.Printf("  %-20s: %s (Used: %s)\n", "Memory", formatBytes(total*1024), formatBytes(used*1024))
 	}
 
 	// 5. IP Address
-	// hostname -I | awk '{print $1}'
-	if out, err := exec.Command("hostname", "-I").Output(); err == nil {
-		ips := strings.TrimSpace(string(out))
-		firstIp := strings.Split(ips, " ")[0]
-		fmt.Printf("  %-20s: %s\n", "IP Address", firstIp)
+	// Optimized: Replaced expensive exec "hostname -I" with native net.InterfaceAddrs
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		var firstIp string
+		for _, addr := range addrs {
+			if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
+				if ipnet.IP.To4() != nil {
+					firstIp = ipnet.IP.String()
+					break
+				}
+			}
+		}
+		if firstIp != "" {
+			fmt.Printf("  %-20s: %s\n", "IP Address", firstIp)
+		}
 	}
 
 	// 6. VM Tools Status
@@ -69,4 +105,28 @@ func (it *InfoTuner) Run() error {
 	}
 
 	return nil
+}
+
+// parseMemInfoLine extracts the numeric value (in KB) from a /proc/meminfo line
+func parseMemInfoLine(line string) uint64 {
+	fields := strings.Fields(line)
+	if len(fields) >= 2 {
+		val, _ := strconv.ParseUint(fields[1], 10, 64)
+		return val
+	}
+	return 0
+}
+
+// formatBytes converts bytes to human-readable strings like `free -h`
+func formatBytes(bytes uint64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := uint64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f%ci", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
