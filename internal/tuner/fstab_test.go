@@ -2,7 +2,9 @@ package tuner
 
 import (
 	"reflect"
+	"regexp"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +60,19 @@ func TestOptimizeEntry_Order(t *testing.T) {
 
 	if !isSorted {
 		t.Errorf("Options are not sorted: %v", entry.Options)
+	}
+}
+
+func BenchmarkParseFstab_StringsFields(b *testing.B) {
+	line := "/dev/sda1  / ext4  defaults  0  1"
+	for i := 0; i < b.N; i++ {
+		_ = strings.Fields(line)
+	}
+}
+
+func BenchmarkParseFstab_Regex(b *testing.B) {
+	line := "/dev/sda1  / ext4  defaults  0  1"
+	for i := 0; i < b.N; i++ {
+		_ = regexp.MustCompile(`\s+`).Split(line, -1)
 	}
 }
