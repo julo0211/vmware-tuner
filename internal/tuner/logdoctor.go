@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,14 +68,13 @@ func (ld *LogDoctorTuner) Run() error {
 
 	PrintInfo("Scanning system log (%s)...", logFile)
 	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+		matches, err := scanLogFile(logFile, keywords)
+		if err == nil && len(matches) > 0 {
+			for kw, lines := range matches {
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, line := range lines {
+					fmt.Println(line)
+				}
 				foundIssues = true
 			}
 		}
@@ -90,4 +90,46 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	return nil
+}
+
+// scanLogFile reads a file and finds the last 5 occurrences of each keyword case-insensitively.
+// This native Go implementation improves performance by avoiding multiple grep processes
+// and mitigates command injection vulnerabilities from using exec.Command with bash.
+func scanLogFile(filePath string, keywords []string) (map[string][]string, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	// Pre-lowercase keywords to optimize the case-insensitive search inside the loop
+	lowerKeywords := make([]string, len(keywords))
+	for i, kw := range keywords {
+		lowerKeywords[i] = strings.ToLower(kw)
+	}
+
+	// We use a map to store up to 5 lines per keyword
+	matches := make(map[string][]string)
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		lowerLine := strings.ToLower(line)
+		for i, lowerKw := range lowerKeywords {
+			if strings.Contains(lowerLine, lowerKw) {
+				originalKw := keywords[i]
+				matches[originalKw] = append(matches[originalKw], line)
+				// Keep only the last 5
+				if len(matches[originalKw]) > 5 {
+					matches[originalKw] = matches[originalKw][1:]
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	return matches, nil
 }
