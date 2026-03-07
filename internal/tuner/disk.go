@@ -33,6 +33,10 @@ type LsblkOutput struct {
 	BlockDevices []BlockDevice `json:"blockdevices"`
 }
 
+// ⚡ Bolt: Hoist regexp compilation out of function
+// Why: Avoids compiling regexp repeatedly
+var digitRe = regexp.MustCompile(`\d+`)
+
 // ExpandRoot expands the root partition and filesystem
 func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	PrintStep("Disk Expansion Assistant")
@@ -187,8 +191,7 @@ func (dt *DiskTuner) extractPartitionNumber(disk, partition string) string {
 	}
 
 	// Extract digits
-	re := regexp.MustCompile(`\d+`)
-	match := re.FindString(suffix)
+	match := digitRe.FindString(suffix)
 	if match != "" {
 		return match
 	}

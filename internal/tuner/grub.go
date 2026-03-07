@@ -58,6 +58,10 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 	var lines []string
 	scanner := bufio.NewScanner(file)
 
+	// ⚡ Bolt: Hoist regexp compilation out of loop
+	// Why: Compiling regexp on every line is expensive
+	re := regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
+
 	for scanner.Scan() {
 		line := scanner.Text()
 		lines = append(lines, line)
@@ -68,7 +72,6 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 		}
 
 		// Match GRUB_* variables
-		re := regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
 		matches := re.FindStringSubmatch(strings.TrimSpace(line))
 		if len(matches) == 3 {
 			key := matches[1]
@@ -196,10 +199,11 @@ func (gt *GrubTuner) mergeParams(existing, new []string) []string {
 // updateGrubLines updates GRUB_CMDLINE_LINUX_DEFAULT in the config lines
 func (gt *GrubTuner) updateGrubLines(lines []string, newCmdline string) []string {
 	var newLines []string
-	re := regexp.MustCompile(`^GRUB_CMDLINE_LINUX_DEFAULT=`)
 
 	for _, line := range lines {
-		if re.MatchString(strings.TrimSpace(line)) {
+		// ⚡ Bolt: Use native string functions instead of regexp
+		// Why: strings.HasPrefix is zero-allocation and much faster than regexp matching
+		if strings.HasPrefix(strings.TrimSpace(line), "GRUB_CMDLINE_LINUX_DEFAULT=") {
 			newLines = append(newLines, fmt.Sprintf(`GRUB_CMDLINE_LINUX_DEFAULT="%s"`, newCmdline))
 		} else {
 			newLines = append(newLines, line)
