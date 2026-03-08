@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// Optimization: Hoist regex to package-level variable to avoid compiling inside the ParseGrubConfig loop.
+var grubVarRegex = regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
+
 // GrubTuner handles GRUB boot parameter optimization
 type GrubTuner struct {
 	GrubPath string
@@ -68,8 +71,7 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 		}
 
 		// Match GRUB_* variables
-		re := regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
-		matches := re.FindStringSubmatch(strings.TrimSpace(line))
+		matches := grubVarRegex.FindStringSubmatch(strings.TrimSpace(line))
 		if len(matches) == 3 {
 			key := matches[1]
 			value := strings.Trim(matches[2], `"`)
@@ -196,10 +198,10 @@ func (gt *GrubTuner) mergeParams(existing, new []string) []string {
 // updateGrubLines updates GRUB_CMDLINE_LINUX_DEFAULT in the config lines
 func (gt *GrubTuner) updateGrubLines(lines []string, newCmdline string) []string {
 	var newLines []string
-	re := regexp.MustCompile(`^GRUB_CMDLINE_LINUX_DEFAULT=`)
 
 	for _, line := range lines {
-		if re.MatchString(strings.TrimSpace(line)) {
+		// Optimization: Use strings.HasPrefix instead of compiling a regex inside the function, which is much faster and allocates less memory.
+		if strings.HasPrefix(strings.TrimSpace(line), "GRUB_CMDLINE_LINUX_DEFAULT=") {
 			newLines = append(newLines, fmt.Sprintf(`GRUB_CMDLINE_LINUX_DEFAULT="%s"`, newCmdline))
 		} else {
 			newLines = append(newLines, line)
