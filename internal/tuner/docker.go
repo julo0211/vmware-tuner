@@ -47,8 +47,7 @@ func (dt *DockerTuner) Run() error {
 		if resp == "y" {
 			// Create or update daemon.json
 			// Simple overwrite if not exists, or append warning if complex
-			if _, err := os.Stat(daemonFile); os.IsNotExist(err) {
-				content := `{
+			content := `{
   "log-driver": "json-file",
   "log-opts": {
     "max-size": "10m",
@@ -56,14 +55,21 @@ func (dt *DockerTuner) Run() error {
   }
 }
 `
-				if err := os.WriteFile(daemonFile, []byte(content), 0644); err != nil {
+			f, err := os.OpenFile(daemonFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+			if err == nil {
+				defer f.Close()
+				if _, err := f.Write([]byte(content)); err != nil {
 					PrintWarning("Failed to write daemon.json: %v", err)
+				} else if err := f.Close(); err != nil {
+					PrintWarning("Failed to flush and close daemon.json: %v", err)
 				} else {
 					PrintSuccess("Configuration created. Restart Docker to apply.")
 					exec.Command("systemctl", "restart", "docker").Run()
 				}
-			} else {
+			} else if os.IsExist(err) {
 				PrintWarning("daemon.json exists. Please add log-opts manually to avoid overwriting custom config.")
+			} else {
+				PrintWarning("Failed to open daemon.json: %v", err)
 			}
 		}
 	}
