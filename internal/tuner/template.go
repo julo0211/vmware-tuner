@@ -4,7 +4,19 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
+
+func removeFiles(pattern string) error {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return err
+	}
+	for _, match := range matches {
+		os.Remove(match)
+	}
+	return nil
+}
 
 // TemplateTuner handles VM sealing
 type TemplateTuner struct{}
@@ -45,18 +57,17 @@ func (tt *TemplateTuner) Run() error {
 
 	// 2. Remove SSH Host Keys
 	PrintInfo("Removing SSH Host Keys...")
-	exec.Command("rm", "-f", "/etc/ssh/ssh_host_*").Run()
+	removeFiles("/etc/ssh/ssh_host_*")
 
 	// 3. Clean Logs
 	PrintInfo("Vacuuming logs...")
 	exec.Command("journalctl", "--vacuum-time=1s").Run()
-	exec.Command("rm", "-f", "/var/log/*.gz").Run()
-	exec.Command("rm", "-f", "/var/log/*.[0-9]").Run()
+	removeFiles("/var/log/*.gz")
+	removeFiles("/var/log/*.[0-9]")
 
 	// 4. Clean Bash History
 	PrintInfo("Clearing shell history...")
 	os.Remove("/root/.bash_history")
-	exec.Command("history", "-c").Run()
 
 	// 5. Clean Package Cache (Reuse logic if possible, but simple command here is fine)
 	PrintInfo("Cleaning package cache...")
