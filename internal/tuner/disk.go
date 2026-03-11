@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+// digitsRegex is used to extract partition numbers from device names
+// Hoisted to package level to prevent recompilation in loops
+var digitsRegex = regexp.MustCompile(`\d+`)
+
 // DiskTuner handles disk expansion
 type DiskTuner struct {
 	Distro *DistroManager
@@ -186,9 +190,8 @@ func (dt *DiskTuner) extractPartitionNumber(disk, partition string) string {
 		suffix = strings.TrimPrefix(suffix, "p")
 	}
 
-	// Extract digits
-	re := regexp.MustCompile(`\d+`)
-	match := re.FindString(suffix)
+	// Extract digits using package-level regex
+	match := digitsRegex.FindString(suffix)
 	if match != "" {
 		return match
 	}
