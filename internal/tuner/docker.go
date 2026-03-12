@@ -47,7 +47,14 @@ func (dt *DockerTuner) Run() error {
 		if resp == "y" {
 			// Create or update daemon.json
 			// Simple overwrite if not exists, or append warning if complex
-			if _, err := os.Stat(daemonFile); os.IsNotExist(err) {
+			f, err := os.OpenFile(daemonFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+			if err != nil {
+				if os.IsExist(err) {
+					PrintWarning("daemon.json exists. Please add log-opts manually to avoid overwriting custom config.")
+				} else {
+					PrintWarning("Failed to write daemon.json: %v", err)
+				}
+			} else {
 				content := `{
   "log-driver": "json-file",
   "log-opts": {
@@ -56,14 +63,19 @@ func (dt *DockerTuner) Run() error {
   }
 }
 `
-				if err := os.WriteFile(daemonFile, []byte(content), 0644); err != nil {
-					PrintWarning("Failed to write daemon.json: %v", err)
+				_, writeErr := f.Write([]byte(content))
+				closeErr := f.Close()
+
+				if writeErr != nil {
+					PrintWarning("Failed to write daemon.json: %v", writeErr)
+				} else if closeErr != nil {
+					PrintWarning("Failed to save daemon.json correctly: %v", closeErr)
 				} else {
 					PrintSuccess("Configuration created. Restart Docker to apply.")
-					exec.Command("systemctl", "restart", "docker").Run()
+					if err := exec.Command("systemctl", "restart", "docker").Run(); err != nil {
+						PrintWarning("Failed to restart Docker: %v", err)
+					}
 				}
-			} else {
-				PrintWarning("daemon.json exists. Please add log-opts manually to avoid overwriting custom config.")
 			}
 		}
 	}
