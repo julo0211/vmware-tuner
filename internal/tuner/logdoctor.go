@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -66,15 +67,44 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	PrintInfo("Scanning system log (%s)...", logFile)
-	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
+	if file, err := os.Open(logFile); err == nil {
+		defer file.Close()
+
+		// Convert keywords to lowercase for case-insensitive matching
+		lowerKeywords := make([]string, len(keywords))
+		for i, kw := range keywords {
+			lowerKeywords[i] = strings.ToLower(kw)
+		}
+
+		// Map to store up to 5 matching lines per keyword
+		matches := make(map[string][]string)
+
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Text()
+			lowerLine := strings.ToLower(line)
+
+			for i, lowerKw := range lowerKeywords {
+				if strings.Contains(lowerLine, lowerKw) {
+					kw := keywords[i]
+					matches[kw] = append(matches[kw], line)
+					if len(matches[kw]) > 5 {
+						matches[kw] = matches[kw][1:]
+					}
+				}
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			PrintWarning("Error reading log file: %v", err)
+		}
+
 		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+			if kwMatches, found := matches[kw]; found && len(kwMatches) > 0 {
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, matchLine := range kwMatches {
+					fmt.Println(matchLine)
+				}
 				foundIssues = true
 			}
 		}
