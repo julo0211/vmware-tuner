@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -61,7 +60,8 @@ func (ft *FstabTuner) ParseFstab() ([]FstabEntry, error) {
 		}
 
 		// Parse fstab entry
-		fields := regexp.MustCompile(`\s+`).Split(trimmed, -1)
+		// Optimized: using strings.Fields instead of dynamic regex compilation inside loop avoids allocations and overhead
+		fields := strings.Fields(trimmed)
 		if len(fields) < 4 {
 			// Malformed line, keep as comment
 			entries = append(entries, FstabEntry{
