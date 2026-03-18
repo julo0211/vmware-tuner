@@ -1,6 +1,7 @@
 package tuner
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -66,20 +67,52 @@ func (ld *LogDoctorTuner) Run() error {
 	}
 
 	PrintInfo("Scanning system log (%s)...", logFile)
-	if _, err := os.Stat(logFile); err == nil {
-		// Use grep for efficiency
-		for _, kw := range keywords {
-			// grep -i "keyword" /var/log/syslog | tail -n 5
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("grep -i \"%s\" %s | tail -n 5", kw, logFile))
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
+	file, err := os.Open(logFile)
+	if err == nil {
+		defer file.Close()
+
+		// Pre-lowercase keywords for case-insensitive matching
+		// and initialize buffers to store up to 5 matches per keyword.
+		lowerKeywords := make([]string, len(keywords))
+		matches := make([][]string, len(keywords))
+		for i, kw := range keywords {
+			lowerKeywords[i] = strings.ToLower(kw)
+			matches[i] = make([]string, 0, 5) // Capacity for tail -n 5
+		}
+
+		// Read file once using buffered I/O, replacing inefficient bash -c grep calls.
+		// This significantly reduces memory allocations, avoids spawning multiple sub-shells,
+		// and prevents potential command injection via the bash invocation.
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Text()
+			lowerLine := strings.ToLower(line)
+			for i, lkw := range lowerKeywords {
+				if strings.Contains(lowerLine, lkw) {
+					matches[i] = append(matches[i], line)
+					// Keep only the last 5 matches (tail -n 5)
+					if len(matches[i]) > 5 {
+						matches[i] = matches[i][1:]
+					}
+				}
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			PrintWarning("Error reading log file: %v", err)
+		}
+
+		for i, kw := range keywords {
+			if len(matches[i]) > 0 {
 				PrintWarning("Found '%s' errors:", kw)
-				fmt.Println(string(out))
+				for _, match := range matches[i] {
+					fmt.Println(match)
+				}
 				foundIssues = true
 			}
 		}
 	} else {
-		PrintInfo("Log file not found: %s", logFile)
+		PrintInfo("Log file not found or inaccessible: %s", logFile)
 	}
 
 	if !foundIssues {
