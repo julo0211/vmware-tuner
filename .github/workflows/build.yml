@@ -32,8 +32,8 @@ jobs:
       - name: Run Linters
         uses: golangci/golangci-lint-action@v6
         with:
+          version: v1.64.8 # pinned for reproducible lint results
           args: --timeout=5m
-        continue-on-error: true # Advisory for now; do not block releases on lint
 
       - name: Build Linux Binary
         run: GOOS=linux GOARCH=amd64 go build -trimpath -v -o vmware-tuner-linux-amd64 ./cmd/vmware-tuner

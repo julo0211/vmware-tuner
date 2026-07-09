@@ -65,5 +65,5 @@ func AskUser(question string) bool {
 func Pause() {
 	fmt.Println()
 	fmt.Println("Press Enter to return to menu...")
-	stdinReader.ReadString('\n')
+	_, _ = stdinReader.ReadString('\n')
 }

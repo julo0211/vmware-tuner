@@ -134,11 +134,11 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 
 	PrintSuccess("Système de fichiers étendu avec succès !")
 
-	// Show new size
+	// Show new size (display only; failure is not actionable here)
 	dfCmd := exec.Command("df", "-h", "/")
 	dfCmd.Stdout = os.Stdout
 	dfCmd.Stderr = os.Stderr
-	dfCmd.Run()
+	_ = dfCmd.Run()
 
 	return nil
 }
@@ -186,9 +186,7 @@ func (dt *DiskTuner) extractPartitionNumber(disk, partition string) string {
 	suffix := strings.TrimPrefix(partition, disk)
 
 	// Remove 'p' separator if present (nvme0n1p1 -> 1)
-	if strings.HasPrefix(suffix, "p") {
-		suffix = strings.TrimPrefix(suffix, "p")
-	}
+	suffix = strings.TrimPrefix(suffix, "p")
 
 	// Extract digits
 	re := regexp.MustCompile(`\d+`)

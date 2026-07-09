@@ -74,12 +74,12 @@ func (ct *CleanerTuner) Run() error {
 		PrintSuccess("Logs vacuumed (kept 3 days)")
 	}
 
-	// 3. Show Free Space
+	// 3. Show Free Space (display only; failure is not actionable here)
 	PrintInfo("Current Disk Usage:")
 	dfCmd := exec.Command("df", "-h", "/")
 	dfCmd.Stdout = os.Stdout
 	dfCmd.Stderr = os.Stderr
-	dfCmd.Run()
+	_ = dfCmd.Run()
 
 	return nil
 }
