@@ -50,18 +50,11 @@ func (at *AuditTuner) RunAudit() error {
 		PrintError("VMware Tools missing (0/30)")
 	}
 
-	// 2. Check GRUB (30 points)
+	// 2. Check GRUB memory pages (15 points)
 	grub := NewGrubTuner(true, at.Distro)
 	config, _, err := grub.ParseGrubConfig()
 	if err == nil {
 		cmdline := config["GRUB_CMDLINE_LINUX_DEFAULT"]
-		if strings.Contains(cmdline, "elevator=noop") || strings.Contains(cmdline, "elevator=none") {
-			PrintSuccess("I/O Scheduler optimized (+15)")
-			score += 15
-		} else {
-			PrintWarning("I/O Scheduler not optimized (0/15)")
-		}
-
 		if strings.Contains(cmdline, "transparent_hugepage=madvise") {
 			PrintSuccess("Memory pages optimized (+15)")
 			score += 15
@@ -70,6 +63,14 @@ func (at *AuditTuner) RunAudit() error {
 		}
 	} else {
 		PrintWarning("Could not read GRUB config")
+	}
+
+	// 2b. Check I/O scheduler (15 points) — set via udev rules, not a boot param
+	if FileExists(NewSchedulerTuner(true).UdevRulePath) {
+		PrintSuccess("I/O Scheduler optimized (+15)")
+		score += 15
+	} else {
+		PrintWarning("I/O Scheduler not optimized (0/15)")
 	}
 
 	// 3. Check Bloatware (20 points)

@@ -46,7 +46,9 @@ func NewGrubTuner(dryRun bool, distro *DistroManager) *GrubTuner {
 // VMwareBootParams returns optimal boot parameters for VMware VMs
 func (gt *GrubTuner) VMwareBootParams() []string {
 	return []string{
-		"elevator=noop",                         // I/O scheduler for VMs
+		// Note: elevator= is deprecated/ignored on modern (blk-mq) kernels
+		// and warns at boot; the I/O scheduler is set via udev rules instead
+		// (see SchedulerTuner).
 		"transparent_hugepage=madvise",          // Reduce memory fragmentation
 		"vsyscall=emulate",                      // VMware compatibility
 		"clocksource=tsc",                       // Use TSC for time
