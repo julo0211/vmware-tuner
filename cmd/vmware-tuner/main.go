@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	version      = "1.1.0-enterprise"
+	version      = "1.2.0-enterprise"
 	dryRun       bool
 	noGrub       bool
 	noSysctl     bool
