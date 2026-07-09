@@ -26,7 +26,9 @@ func (ht *HardwareTuner) Run() error {
 	// Get interface name
 	cmd := exec.Command("ip", "-o", "link", "show")
 	out, err := cmd.Output()
-	if err == nil {
+	if err != nil {
+		PrintWarning("Could not list network interfaces: %v", err)
+	} else {
 		lines := strings.Split(string(out), "\n")
 		foundVmxnet3 := false
 		for _, line := range lines {
@@ -58,7 +60,9 @@ func (ht *HardwareTuner) Run() error {
 	// Let's try to detect via sysfs or dmesg
 
 	// Check for vmw_pvscsi or nvme module
-	if out, err := exec.Command("lsmod").Output(); err == nil {
+	if out, err := exec.Command("lsmod").Output(); err != nil {
+		PrintWarning("Could not check storage drivers (lsmod): %v", err)
+	} else {
 		output := string(out)
 		if strings.Contains(output, "vmw_pvscsi") {
 			PrintSuccess("VMware Paravirtual SCSI (PVSCSI) driver loaded")

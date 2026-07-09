@@ -37,18 +37,27 @@ func (it *InfoTuner) Run() error {
 		fmt.Printf("  %-20s: %s", "Kernel", string(out))
 	}
 
-	// 3. CPU
-	// grep -c processor /proc/cpuinfo
-	if out, err := exec.Command("bash", "-c", "grep -c processor /proc/cpuinfo").Output(); err == nil {
-		fmt.Printf("  %-20s: %s", "vCPUs", string(out))
+	// 3. CPU (count "processor" entries in /proc/cpuinfo, no shell needed)
+	if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		count := 0
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "processor") {
+				count++
+			}
+		}
+		fmt.Printf("  %-20s: %d\n", "vCPUs", count)
 	}
 
-	// 4. Memory
-	// free -h | grep Mem | awk '{print $2}'
-	if out, err := exec.Command("bash", "-c", "free -h | grep Mem").Output(); err == nil {
-		parts := strings.Fields(string(out))
-		if len(parts) >= 3 {
-			fmt.Printf("  %-20s: %s (Used: %s)\n", "Memory", parts[1], parts[2])
+	// 4. Memory (parse the "Mem:" line of free -h in Go, no shell needed)
+	if out, err := exec.Command("free", "-h").Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.HasPrefix(line, "Mem") {
+				parts := strings.Fields(line)
+				if len(parts) >= 3 {
+					fmt.Printf("  %-20s: %s (Used: %s)\n", "Memory", parts[1], parts[2])
+				}
+				break
+			}
 		}
 	}
 

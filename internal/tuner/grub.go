@@ -5,9 +5,22 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 )
+
+var (
+	grubVarRe     = regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
+	grubCmdlineRe = regexp.MustCompile(`^GRUB_CMDLINE_LINUX_DEFAULT=`)
+)
+
+// repeatableParams are kernel parameters that may legitimately appear
+// several times on the cmdline (e.g. console=tty0 console=ttyS0); they must
+// never be deduplicated.
+var repeatableParams = map[string]bool{
+	"console":  true,
+	"video":    true,
+	"earlycon": true,
+}
 
 // GrubTuner handles GRUB boot parameter optimization
 type GrubTuner struct {
@@ -46,6 +59,19 @@ func (gt *GrubTuner) VMwareBootParams() []string {
 	}
 }
 
+// unquote strips one pair of matching quotes (double or single) from a
+// GRUB variable value; /etc/default/grub is shell-sourced, so both are legal.
+func unquote(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) >= 2 {
+		first, last := value[0], value[len(value)-1]
+		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+			return value[1 : len(value)-1]
+		}
+	}
+	return value
+}
+
 // ParseGrubConfig parses GRUB configuration
 func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 	file, err := os.Open(gt.GrubPath)
@@ -68,12 +94,9 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 		}
 
 		// Match GRUB_* variables
-		re := regexp.MustCompile(`^([A-Z_]+)=(.*)$`)
-		matches := re.FindStringSubmatch(strings.TrimSpace(line))
+		matches := grubVarRe.FindStringSubmatch(strings.TrimSpace(line))
 		if len(matches) == 3 {
-			key := matches[1]
-			value := strings.Trim(matches[2], `"`)
-			config[key] = value
+			config[matches[1]] = unquote(matches[2])
 		}
 	}
 
@@ -84,31 +107,30 @@ func (gt *GrubTuner) ParseGrubConfig() (map[string]string, []string, error) {
 	return config, lines, nil
 }
 
-// Apply applies GRUB optimizations
-func (gt *GrubTuner) Apply(backup *BackupManager) error {
+// Apply applies GRUB optimizations. The returned bool reports whether the
+// configuration was actually modified (so callers only ask for a reboot
+// when one is needed).
+func (gt *GrubTuner) Apply(backup *BackupManager) (bool, error) {
 	PrintStep("Optimizing GRUB boot parameters")
 
 	// Parse current GRUB config
 	config, lines, err := gt.ParseGrubConfig()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	// Get current cmdline
 	currentCmdline := config["GRUB_CMDLINE_LINUX_DEFAULT"]
 	currentParams := gt.parseParams(currentCmdline)
 
-	// Get VMware optimal params
-	vmwareParams := gt.VMwareBootParams()
-
 	// Merge parameters
-	newParams := gt.mergeParams(currentParams, vmwareParams)
+	newParams := gt.mergeParams(currentParams, gt.VMwareBootParams())
 	newCmdline := strings.Join(newParams, " ")
 
 	// Check if modification is needed
 	if currentCmdline == newCmdline {
 		PrintSuccess("GRUB boot parameters already optimized")
-		return nil
+		return false, nil
 	}
 
 	PrintInfo("Current cmdline: %s", currentCmdline)
@@ -116,35 +138,51 @@ func (gt *GrubTuner) Apply(backup *BackupManager) error {
 
 	if gt.DryRun {
 		PrintInfo("Would update: %s", gt.GrubPath)
-		return nil
+		return false, nil
 	}
 
 	// Backup existing GRUB config
 	if err := backup.BackupFile(gt.GrubPath); err != nil {
-		return fmt.Errorf("failed to backup grub config: %w", err)
+		return false, fmt.Errorf("failed to backup grub config: %w", err)
 	}
 
 	// Update GRUB configuration
 	newLines := gt.updateGrubLines(lines, newCmdline)
 	newContent := strings.Join(newLines, "\n") + "\n"
 
-	if err := os.WriteFile(gt.GrubPath, []byte(newContent), 0644); err != nil {
-		return fmt.Errorf("failed to write grub config: %w", err)
+	if err := WriteFileAtomic(gt.GrubPath, []byte(newContent), 0644); err != nil {
+		return false, fmt.Errorf("failed to write grub config: %w", err)
 	}
 
 	PrintSuccess("Updated %s", gt.GrubPath)
 
-	// Run update-grub
+	// Run update-grub; on failure restore the original file so the failed
+	// change cannot silently activate on a later kernel update
 	PrintInfo("Updating GRUB configuration...")
 	if err := gt.Distro.UpdateGrub(); err != nil {
 		PrintWarning("Failed to update GRUB: %v", err)
-		return fmt.Errorf("grub update failed: %w", err)
+		if restoreErr := gt.restoreFromBackup(backup); restoreErr != nil {
+			PrintError("Could not restore %s: %v", gt.GrubPath, restoreErr)
+			PrintError("Restore it manually from %s", backup.BackupPathFor(gt.GrubPath))
+		} else {
+			PrintWarning("Restored original %s", gt.GrubPath)
+		}
+		return false, fmt.Errorf("grub update failed: %w", err)
 	}
 
 	PrintSuccess("GRUB configuration updated")
 	PrintWarning("REBOOT REQUIRED for boot parameter changes to take effect")
 
-	return nil
+	return true, nil
+}
+
+// restoreFromBackup writes the backed-up GRUB config back in place.
+func (gt *GrubTuner) restoreFromBackup(backup *BackupManager) error {
+	data, err := os.ReadFile(backup.BackupPathFor(gt.GrubPath))
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(gt.GrubPath, data, 0644)
 }
 
 // parseParams parses a space-separated parameter string
@@ -152,61 +190,105 @@ func (gt *GrubTuner) parseParams(cmdline string) []string {
 	if cmdline == "" {
 		return []string{}
 	}
-
-	// Split by whitespace
-	params := strings.Fields(cmdline)
-	return params
+	return strings.Fields(cmdline)
 }
 
-// mergeParams merges existing and new parameters
-func (gt *GrubTuner) mergeParams(existing, new []string) []string {
-	// Create a map to track parameter keys
-	paramMap := make(map[string]string)
+// paramKey extracts the key from a parameter (key=value or standalone).
+func paramKey(param string) string {
+	if idx := strings.Index(param, "="); idx != -1 {
+		return param[:idx]
+	}
+	return param
+}
 
-	// Extract key from param (handle key=value and standalone params)
-	getKey := func(param string) string {
-		if idx := strings.Index(param, "="); idx != -1 {
-			return param[:idx]
-		}
-		return param
+// mergeParams merges the VMware parameters into the existing cmdline while
+// preserving the existing order and any repeatable parameters (console=,
+// video=, ...). Only keys managed by this tool are replaced in place;
+// missing ones are appended.
+func (gt *GrubTuner) mergeParams(existing, additions []string) []string {
+	managed := make(map[string]string, len(additions))
+	for _, param := range additions {
+		managed[paramKey(param)] = param
 	}
 
-	// Add existing params
+	result := make([]string, 0, len(existing)+len(additions))
+	placed := make(map[string]bool, len(additions))
+
 	for _, param := range existing {
-		key := getKey(param)
-		paramMap[key] = param
+		key := paramKey(param)
+		replacement, isManaged := managed[key]
+		if !isManaged || repeatableParams[key] {
+			result = append(result, param)
+			continue
+		}
+		if !placed[key] {
+			result = append(result, replacement)
+			placed[key] = true
+		}
+		// later duplicates of a managed, non-repeatable key are dropped
 	}
 
-	// Add/override with new params
-	for _, param := range new {
-		key := getKey(param)
-		paramMap[key] = param
+	for _, param := range additions {
+		key := paramKey(param)
+		if !placed[key] {
+			result = append(result, param)
+			placed[key] = true
+		}
 	}
 
-	// Convert back to slice
-	result := make([]string, 0, len(paramMap))
-	for _, param := range paramMap {
-		result = append(result, param)
-	}
-
-	sort.Strings(result)
 	return result
 }
 
-// updateGrubLines updates GRUB_CMDLINE_LINUX_DEFAULT in the config lines
+// updateGrubLines updates GRUB_CMDLINE_LINUX_DEFAULT in the config lines,
+// appending the line when the file does not define it at all (stock RHEL
+// layouts often only have GRUB_CMDLINE_LINUX).
 func (gt *GrubTuner) updateGrubLines(lines []string, newCmdline string) []string {
-	var newLines []string
-	re := regexp.MustCompile(`^GRUB_CMDLINE_LINUX_DEFAULT=`)
+	newLine := fmt.Sprintf(`GRUB_CMDLINE_LINUX_DEFAULT="%s"`, newCmdline)
+	replaced := false
 
+	var newLines []string
 	for _, line := range lines {
-		if re.MatchString(strings.TrimSpace(line)) {
-			newLines = append(newLines, fmt.Sprintf(`GRUB_CMDLINE_LINUX_DEFAULT="%s"`, newCmdline))
+		if grubCmdlineRe.MatchString(strings.TrimSpace(line)) {
+			// the file is shell-sourced (last assignment wins), so every
+			// definition must be rewritten, not just the first
+			newLines = append(newLines, newLine)
+			replaced = true
 		} else {
 			newLines = append(newLines, line)
 		}
 	}
 
+	if !replaced {
+		newLines = append(newLines, "# Added by vmware-tuner", newLine)
+	}
+
 	return newLines
+}
+
+// Verify checks that every VMware boot parameter is present in the config.
+func (gt *GrubTuner) Verify() error {
+	config, _, err := gt.ParseGrubConfig()
+	if err != nil {
+		return err
+	}
+
+	present := make(map[string]bool)
+	for _, param := range gt.parseParams(config["GRUB_CMDLINE_LINUX_DEFAULT"]) {
+		present[param] = true
+	}
+
+	var missing []string
+	for _, param := range gt.VMwareBootParams() {
+		if !present[param] {
+			missing = append(missing, param)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("boot parameters missing from %s: %s", gt.GrubPath, strings.Join(missing, " "))
+	}
+
+	PrintSuccess("GRUB boot parameters configured")
+	return nil
 }
 
 // ShowCurrent displays current boot parameters

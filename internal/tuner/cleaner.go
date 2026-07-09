@@ -2,6 +2,7 @@ package tuner
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 )
 
@@ -23,37 +24,51 @@ func (ct *CleanerTuner) Run() error {
 
 	PrintInfo("This will:")
 	PrintInfo("  - Clean package manager cache")
+	PrintInfo("  - Remove unused packages (autoremove)")
 	PrintInfo("  - Vacuum system logs (keep last 3 days)")
-	PrintInfo("  - Remove old crash dumps")
 	fmt.Println()
-	fmt.Print("Continue? (y/n): ")
 
-	var response string
-	fmt.Scanln(&response)
-	if response != "y" && response != "yes" {
+	if !AskUser("Continue?") {
 		PrintInfo("Cancelled")
 		return nil
 	}
 
 	// 1. Clean Package Cache
 	PrintInfo("Cleaning package cache...")
-	if ct.Distro.Type == DistroDebian {
-		exec.Command("apt-get", "clean").Run()
-		exec.Command("apt-get", "autoremove", "-y").Run()
-	} else if ct.Distro.Type == DistroRHEL {
-		if _, err := exec.LookPath("dnf"); err == nil {
-			exec.Command("dnf", "clean", "all").Run()
-			exec.Command("dnf", "autoremove", "-y").Run()
-		} else {
-			exec.Command("yum", "clean", "all").Run()
-			exec.Command("yum", "autoremove", "-y").Run()
+	var cleanErrs []error
+	switch ct.Distro.Type {
+	case DistroDebian:
+		if err := RunSilent("apt-get", "clean"); err != nil {
+			cleanErrs = append(cleanErrs, err)
 		}
+		if err := RunSilent("apt-get", "autoremove", "-y"); err != nil {
+			cleanErrs = append(cleanErrs, err)
+		}
+	case DistroRHEL:
+		manager := "yum"
+		if _, err := exec.LookPath("dnf"); err == nil {
+			manager = "dnf"
+		}
+		if err := RunSilent(manager, "clean", "all"); err != nil {
+			cleanErrs = append(cleanErrs, err)
+		}
+		if err := RunSilent(manager, "autoremove", "-y"); err != nil {
+			cleanErrs = append(cleanErrs, err)
+		}
+	default:
+		PrintWarning("Unknown distribution: package cache not cleaned")
 	}
-	PrintSuccess("Package cache cleaned")
+	if len(cleanErrs) > 0 {
+		for _, err := range cleanErrs {
+			PrintWarning("Package cleaning: %v", err)
+		}
+	} else if ct.Distro.Type != DistroUnknown {
+		PrintSuccess("Package cache cleaned")
+	}
 
 	// 2. Vacuum Journal
 	PrintInfo("Vacuuming system logs...")
-	if err := exec.Command("journalctl", "--vacuum-time=3d").Run(); err != nil {
+	if err := RunSilent("journalctl", "--vacuum-time=3d"); err != nil {
 		PrintWarning("Failed to vacuum journal: %v", err)
 	} else {
 		PrintSuccess("Logs vacuumed (kept 3 days)")
@@ -61,7 +76,10 @@ func (ct *CleanerTuner) Run() error {
 
 	// 3. Show Free Space
 	PrintInfo("Current Disk Usage:")
-	exec.Command("df", "-h", "/").Run()
+	dfCmd := exec.Command("df", "-h", "/")
+	dfCmd.Stdout = os.Stdout
+	dfCmd.Stderr = os.Stderr
+	dfCmd.Run()
 
 	return nil
 }

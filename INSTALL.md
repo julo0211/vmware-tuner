@@ -10,22 +10,26 @@
 ### Option A : Environnement Air-Gap (Hors-Ligne)
 C'est la méthode recommandée pour les zones sécurisées.
 
-1. **Télécharger** le binaire `vmware-tuner-v1.1.0-linux-amd64` depuis le dépôt GitHub sur votre poste d'administration.
-2. **Transférer** le fichier vers le serveur (via SCP, WinSCP, ou clé USB).
+1. **Télécharger** le binaire `vmware-tuner-linux-amd64` et le fichier `SHA256SUMS` depuis la page **Releases** du dépôt GitHub sur votre poste d'administration.
+2. **Vérifier** l'intégrité du binaire :
+   ```bash
+   sha256sum -c SHA256SUMS
+   ```
+3. **Transférer** le fichier vers le serveur (via SCP, WinSCP, ou clé USB).
    Exemple SCP :
    ```bash
-   scp path/to/vmware-tuner-v1.1.0-linux-amd64 user@serveur:/tmp/
+   scp path/to/vmware-tuner-linux-amd64 user@serveur:/tmp/
    ```
-3. **Installer** sur le serveur :
+4. **Installer** sur le serveur :
    ```bash
    cd /tmp
-   chmod +x vmware-tuner-v1.1.0-linux-amd64
-   sudo mv vmware-tuner-v1.1.0-linux-amd64 /usr/local/bin/vmware-tuner
+   chmod +x vmware-tuner-linux-amd64
+   sudo mv vmware-tuner-linux-amd64 /usr/local/bin/vmware-tuner
    ```
 
 ### Option B : Installation Directe (Avec Internet)
 ```bash
-wget -O vmware-tuner https://github.com/julo0211/vmware-tuner/raw/test-airgap-refactor/vmware-tuner-v1.1.0-linux-amd64
+wget -O vmware-tuner https://github.com/julo0211/vmware-tuner/releases/latest/download/vmware-tuner-linux-amd64
 chmod +x vmware-tuner
 sudo mv vmware-tuner /usr/local/bin/
 ```

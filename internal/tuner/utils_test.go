@@ -47,3 +47,39 @@ func TestIsVMware_Detection(t *testing.T) {
 		t.Error("IsVMware should return false when 'VMware' is NOT in product_name")
 	}
 }
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "target.conf")
+
+	// Creates a new file
+	if err := WriteFileAtomic(path, []byte("first"), 0644); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "first" {
+		t.Fatalf("content after create = %q (err %v), want %q", data, err, "first")
+	}
+
+	// Replaces an existing file completely
+	if err := WriteFileAtomic(path, []byte("second version"), 0644); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+	data, _ = os.ReadFile(path)
+	if string(data) != "second version" {
+		t.Errorf("content after overwrite = %q, want %q", data, "second version")
+	}
+
+	// No temp file debris left behind
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("leftover files in dir: %v", names)
+	}
+}

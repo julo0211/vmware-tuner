@@ -26,14 +26,14 @@ type Service struct {
 
 // GetBloatServices returns a list of potentially unnecessary services
 func (dt *DebloatTuner) GetBloatServices() []Service {
-	// List of services to check
+	// List of services to check (unit names are case-sensitive)
 	targets := []Service{
 		{Name: "cups", Description: "Printing service (CUPS)"},
 		{Name: "cups-browsed", Description: "Printer discovery"},
 		{Name: "avahi-daemon", Description: "mDNS/DNS-SD (Avahi)"},
 		{Name: "bluetooth", Description: "Bluetooth service"},
 		{Name: "wpa_supplicant", Description: "Wi-Fi security (WPA)"},
-		{Name: "modemmanager", Description: "Modem Manager"},
+		{Name: "ModemManager", Description: "Modem Manager"},
 		{Name: "snapd", Description: "Snap Package Manager (consumes loop devices)"},
 		{Name: "lxcfs", Description: "LXC File System (if not using containers)"},
 		{Name: "multipathd", Description: "Multipath Device Daemon (unless using SAN)"},
@@ -72,63 +72,36 @@ func (dt *DebloatTuner) Apply(backup *BackupManager) error {
 		fmt.Printf("  - %s: %s\n", svc.Name, svc.Description)
 	}
 
+	return dt.DisableServices(services, backup)
+}
+
+// DisableServices disables a specific list of services. The list is recorded
+// in the backup manifest first so a restore can re-enable them; without that
+// record the operation is refused.
+func (dt *DebloatTuner) DisableServices(services []Service, backup *BackupManager) error {
 	if dt.DryRun {
-		PrintInfo("Would disable these services")
+		for _, svc := range services {
+			PrintInfo("Would disable %s", svc.Name)
+		}
 		return nil
 	}
 
-	// Ask for confirmation if not already confirmed in main
-	// For now, we assume the user opted-in via flag or interactive prompt in main
-
-	// Backup services first
 	var serviceNames []string
 	for _, svc := range services {
 		serviceNames = append(serviceNames, svc.Name)
 	}
 	if err := backup.BackupServices(serviceNames); err != nil {
-		PrintWarning("Failed to backup service list: %v", err)
+		return fmt.Errorf("cannot record services for rollback: %w", err)
 	}
 
 	for _, svc := range services {
 		PrintInfo("Disabling %s...", svc.Name)
 
-		// Stop
-		exec.Command("systemctl", "stop", svc.Name).Run()
-
-		// Disable
-		if err := exec.Command("systemctl", "disable", svc.Name).Run(); err != nil {
-			PrintWarning("Failed to disable %s: %v", svc.Name, err)
-		} else {
-			PrintSuccess("Disabled %s", svc.Name)
-		}
-	}
-
-	return nil
-}
-
-// DisableServices disables a specific list of services
-func (dt *DebloatTuner) DisableServices(services []Service, backup *BackupManager) error {
-	// Backup services first
-	var serviceNames []string
-	for _, svc := range services {
-		serviceNames = append(serviceNames, svc.Name)
-	}
-	if err := backup.BackupServices(serviceNames); err != nil {
-		PrintWarning("Failed to backup service list: %v", err)
-	}
-
-	for _, svc := range services {
-		PrintInfo("Disabling %s...", svc.Name)
-
-		if dt.DryRun {
-			continue
+		if err := RunSilent("systemctl", "stop", svc.Name); err != nil {
+			PrintWarning("Failed to stop %s: %v", svc.Name, err)
 		}
 
-		// Stop
-		exec.Command("systemctl", "stop", svc.Name).Run()
-
-		// Disable
-		if err := exec.Command("systemctl", "disable", svc.Name).Run(); err != nil {
+		if err := RunSilent("systemctl", "disable", svc.Name); err != nil {
 			PrintWarning("Failed to disable %s: %v", svc.Name, err)
 		} else {
 			PrintSuccess("Disabled %s", svc.Name)

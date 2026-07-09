@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -29,7 +28,6 @@ func (bt *BenchmarkTuner) Run(hasInternet bool) error {
 		PrintWarning("Could not detect gateway: %v", err)
 	} else {
 		PrintInfo("Pinging gateway (%s)...", gateway)
-		// ping -c 4 -i 0.2 <gateway>
 		cmd := exec.Command("ping", "-c", "4", "-i", "0.2", gateway)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
@@ -53,44 +51,34 @@ func (bt *BenchmarkTuner) Run(hasInternet bool) error {
 	}
 
 	PrintInfo("Testing download speed...")
-	PrintInfo("Downloading 100MB test file (will be deleted immediately)...")
+	PrintInfo("Downloading 100MB test file (streamed, nothing written to disk)...")
 
 	url := "http://speedtest.tele2.net/100MB.zip" // Reliable public speedtest file
-	tmpFile := "/tmp/vmware-tuner-speedtest.tmp"
 
-	// START TIMER
+	// A bounded client so a stalled connection cannot hang the menu forever
+	client := &http.Client{Timeout: 5 * time.Minute}
+
 	start := time.Now()
 
-	resp, err := http.Get(url)
+	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("download failed: %v", err)
 	}
 	defer resp.Body.Close()
 
-	out, err := os.Create(tmpFile)
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %v", err)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected HTTP status %s from %s — result would be meaningless", resp.Status, url)
 	}
 
-	// CRITICAL: Ensure file is deleted
-	defer func() {
-		out.Close()
-		os.Remove(tmpFile)
-		PrintSuccess("Temporary file deleted")
-	}()
-
-	// Copy content
-	written, err := io.Copy(out, resp.Body)
+	// Stream to the bit bucket: only the byte count matters, and writing to
+	// a predictable file in /tmp as root would be a symlink-attack risk
+	written, err := io.Copy(io.Discard, resp.Body)
 	if err != nil {
 		return fmt.Errorf("download interrupted: %v", err)
 	}
 
-	// STOP TIMER
 	elapsed := time.Since(start)
 
-	// Calculate speed
-	// written is bytes
-	// elapsed is duration
 	mb := float64(written) / 1024 / 1024
 	seconds := elapsed.Seconds()
 	speed := mb / seconds // MB/s
@@ -102,7 +90,6 @@ func (bt *BenchmarkTuner) Run(hasInternet bool) error {
 }
 
 func getGateway() (string, error) {
-	// ip route | grep default
 	cmd := exec.Command("ip", "route")
 	output, err := cmd.Output()
 	if err != nil {

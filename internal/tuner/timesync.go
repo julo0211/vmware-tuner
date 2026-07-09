@@ -17,12 +17,22 @@ func NewTimeSyncTuner(distro *DistroManager) *TimeSyncTuner {
 	}
 }
 
+// enableChrony enables and starts chrony, whose unit is chronyd on RHEL and
+// chrony on Debian.
+func enableChrony() error {
+	err := RunSilent("systemctl", "enable", "--now", "chronyd")
+	if err != nil {
+		err = RunSilent("systemctl", "enable", "--now", "chrony")
+	}
+	return err
+}
+
 // Run performs the time sync check and fix
 func (t *TimeSyncTuner) Run(hasInternet bool) error {
 	PrintStep("Time Synchronization Doctor")
 
-	// 1. Check for existing NTP services
-	services := []string{"chronyd", "ntp", "systemd-timesyncd"}
+	// 1. Check for existing NTP services (ntpd is the RHEL/classic name)
+	services := []string{"chronyd", "ntp", "ntpd", "systemd-timesyncd"}
 	activeService := ""
 
 	for _, svc := range services {
@@ -39,15 +49,26 @@ func (t *TimeSyncTuner) Run(hasInternet bool) error {
 		// Force sync
 		PrintInfo("Forcing time synchronization...")
 		if activeService == "chronyd" {
-			exec.Command("chronyc", "makestep").Run()
+			if err := RunSilent("chronyc", "makestep"); err != nil {
+				PrintWarning("chronyc makestep: %v", err)
+			}
 		} else if activeService == "systemd-timesyncd" {
 			// systemd-timesyncd doesn't have a simple force command, restart triggers it
-			exec.Command("systemctl", "restart", "systemd-timesyncd").Run()
+			if err := RunSilent("systemctl", "restart", "systemd-timesyncd"); err != nil {
+				PrintWarning("Failed to restart systemd-timesyncd: %v", err)
+			}
 		}
 
 		// Ensure VMware Tools sync is disabled to avoid conflict
-		PrintInfo("Disabling VMware Tools periodic time sync (best practice with NTP)...")
-		exec.Command("vmware-toolbox-cmd", "timesync", "disable").Run()
+		if _, err := exec.LookPath("vmware-toolbox-cmd"); err == nil {
+			PrintInfo("Disabling VMware Tools periodic time sync (best practice with NTP)...")
+			if err := RunSilent("vmware-toolbox-cmd", "timesync", "disable"); err != nil {
+				PrintWarning("Could not disable VMware Tools time sync: %v", err)
+				PrintWarning("NTP and host sync may conflict; disable one of them manually.")
+			}
+		} else {
+			PrintInfo("vmware-toolbox-cmd not found; skipping VMware Tools sync check")
+		}
 
 		return nil
 	}
@@ -61,37 +82,36 @@ func (t *TimeSyncTuner) Run(hasInternet bool) error {
 	if hasInternet {
 		fmt.Println("  [1] Install/Enable Chrony (Recommended)")
 	} else {
-		// Greyed out or hidden
 		PrintInfo("  [1] Install Chrony (Unavailable - Offline)")
 	}
 	fmt.Println("  [2] Enable VMware Tools Host Sync (Fallback)")
 	fmt.Println("  [3] Skip")
 	fmt.Print("Choice: ")
 
-	var choice string
-	fmt.Scanln(&choice)
+	choice, _ := ReadLine()
 
-	if choice == "1" {
+	switch choice {
+	case "1":
 		if !hasInternet {
 			PrintWarning("Cannot install Chrony in offline mode. Please use VMware Tools Sync.")
 			return nil
 		}
-		pkg := "chrony"
-		if t.Distro.Type == DistroDebian {
-			pkg = "chrony"
-		}
-		if err := t.Distro.InstallPackage(pkg); err != nil {
+		if err := t.Distro.InstallPackage("chrony"); err != nil {
 			return err
 		}
-		exec.Command("systemctl", "enable", "--now", "chronyd").Run()
-		exec.Command("chronyc", "makestep").Run()
-		PrintSuccess("Chrony installed and synchronized")
-	} else if choice == "2" {
-		if err := exec.Command("vmware-toolbox-cmd", "timesync", "enable").Run(); err != nil {
-			return fmt.Errorf("failed to enable vmtools sync: %v", err)
+		if err := enableChrony(); err != nil {
+			return fmt.Errorf("chrony installed but could not be started: %w", err)
+		}
+		if err := RunSilent("chronyc", "makestep"); err != nil {
+			PrintWarning("chronyc makestep: %v", err)
+		}
+		PrintSuccess("Chrony installed and running")
+	case "2":
+		if err := RunSilent("vmware-toolbox-cmd", "timesync", "enable"); err != nil {
+			return fmt.Errorf("failed to enable vmtools sync: %w", err)
 		}
 		PrintSuccess("VMware Tools Host Sync enabled")
-	} else {
+	default:
 		PrintInfo("Skipping time sync")
 	}
 

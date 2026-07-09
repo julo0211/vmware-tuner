@@ -23,3 +23,8 @@ full_codebase.txt
 SECURITY_CHANGELOG.md
 project_tree.txt
 
+
+# Release binaries (distributed via GitHub Releases, never committed)
+vmware-tuner-linux-*
+vmware-tuner-v*
+SHA256SUMS

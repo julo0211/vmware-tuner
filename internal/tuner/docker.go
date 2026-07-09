@@ -31,8 +31,10 @@ func (dt *DockerTuner) Run() error {
 	needsRotation := true
 
 	if _, err := os.Stat(daemonFile); err == nil {
-		content, _ := os.ReadFile(daemonFile)
-		if strings.Contains(string(content), "log-driver") && strings.Contains(string(content), "max-size") {
+		content, err := os.ReadFile(daemonFile)
+		if err != nil {
+			PrintWarning("Could not read %s: %v", daemonFile, err)
+		} else if strings.Contains(string(content), "max-size") {
 			PrintSuccess("Log rotation is already configured")
 			needsRotation = false
 		}
@@ -41,12 +43,9 @@ func (dt *DockerTuner) Run() error {
 	if needsRotation {
 		PrintWarning("Docker log rotation is NOT configured.")
 		PrintInfo("Containers can fill the disk with logs.")
-		fmt.Print("Configure log rotation (max-size=10m, max-file=3)? (y/n): ")
-		var resp string
-		fmt.Scanln(&resp)
-		if resp == "y" {
-			// Create or update daemon.json
-			// Simple overwrite if not exists, or append warning if complex
+		if AskUser("Configure log rotation (max-size=10m, max-file=3)?") {
+			// Only create the file when none exists; merging into an existing
+			// custom config automatically is riskier than asking the user
 			if _, err := os.Stat(daemonFile); os.IsNotExist(err) {
 				content := `{
   "log-driver": "json-file",
@@ -56,11 +55,17 @@ func (dt *DockerTuner) Run() error {
   }
 }
 `
-				if err := os.WriteFile(daemonFile, []byte(content), 0644); err != nil {
+				if err := WriteFileAtomic(daemonFile, []byte(content), 0644); err != nil {
 					PrintWarning("Failed to write daemon.json: %v", err)
 				} else {
-					PrintSuccess("Configuration created. Restart Docker to apply.")
-					exec.Command("systemctl", "restart", "docker").Run()
+					PrintSuccess("Configuration created.")
+					PrintInfo("Restarting Docker to apply...")
+					if err := RunSilent("systemctl", "restart", "docker"); err != nil {
+						PrintError("Docker restart failed: %v", err)
+						PrintWarning("Check 'systemctl status docker' — the daemon may be stopped.")
+						return fmt.Errorf("docker restart failed: %w", err)
+					}
+					PrintSuccess("Docker restarted with log rotation enabled")
 				}
 			} else {
 				PrintWarning("daemon.json exists. Please add log-opts manually to avoid overwriting custom config.")
@@ -76,10 +81,7 @@ func (dt *DockerTuner) Run() error {
 	PrintInfo("  - Unused networks")
 	PrintInfo("  - Dangling images")
 	PrintInfo("  - Build cache")
-	fmt.Print("Run prune? (y/n): ")
-	var resp string
-	fmt.Scanln(&resp)
-	if resp == "y" {
+	if AskUser("Run prune?") {
 		cmd := exec.Command("docker", "system", "prune", "-f")
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+var fstabFieldsRe = regexp.MustCompile(`\s+`)
+
 // FstabTuner handles /etc/fstab optimization
 type FstabTuner struct {
 	FstabPath string
@@ -61,7 +63,7 @@ func (ft *FstabTuner) ParseFstab() ([]FstabEntry, error) {
 		}
 
 		// Parse fstab entry
-		fields := regexp.MustCompile(`\s+`).Split(trimmed, -1)
+		fields := fstabFieldsRe.Split(trimmed, -1)
 		if len(fields) < 4 {
 			// Malformed line, keep as comment
 			entries = append(entries, FstabEntry{
@@ -108,8 +110,8 @@ func (ft *FstabTuner) OptimizeEntry(entry *FstabEntry) bool {
 		return false
 	}
 
-	// Skip swap and special filesystems
-	if entry.MountPoint == "none" || entry.FSType == "swap" {
+	// Skip pseudo entries
+	if entry.MountPoint == "none" {
 		return false
 	}
 
@@ -125,6 +127,16 @@ func (ft *FstabTuner) OptimizeEntry(entry *FstabEntry) bool {
 	if options["discard"] {
 		delete(options, "discard")
 		modified = true
+	}
+
+	// Remove atime options that would override noatime (mount options are
+	// applied left to right, and the final list is sorted alphabetically,
+	// so a leftover strictatime would win over noatime)
+	for _, conflict := range []string{"strictatime", "relatime", "atime", "diratime"} {
+		if options[conflict] {
+			delete(options, conflict)
+			modified = true
+		}
 	}
 
 	// Add performance options if not present
@@ -174,10 +186,12 @@ func (ft *FstabTuner) Apply(backup *BackupManager) error {
 
 	// Optimize entries
 	modified := false
+	var modifiedMounts []string
 	for i := range entries {
 		if !entries[i].IsComment {
 			if ft.OptimizeEntry(&entries[i]) {
 				modified = true
+				modifiedMounts = append(modifiedMounts, entries[i].MountPoint)
 				PrintInfo("Optimizing: %s mounted at %s",
 					entries[i].Device, entries[i].MountPoint)
 			}
@@ -204,26 +218,56 @@ func (ft *FstabTuner) Apply(backup *BackupManager) error {
 		return fmt.Errorf("failed to backup fstab: %w", err)
 	}
 
-	// Write new fstab
-	if err := os.WriteFile(ft.FstabPath, []byte(newContent), 0644); err != nil {
+	// Write new fstab atomically: a partial write here could leave the VM
+	// unbootable
+	if err := WriteFileAtomic(ft.FstabPath, []byte(newContent), 0644); err != nil {
 		return fmt.Errorf("failed to write fstab: %w", err)
 	}
 
 	PrintSuccess("Updated %s", ft.FstabPath)
 
-	// Remount filesystems with new options
+	// Remount only the filesystems whose options actually changed
 	PrintInfo("Remounting filesystems...")
-	for _, entry := range entries {
-		if !entry.IsComment && entry.FSType == "ext4" && entry.MountPoint != "none" {
-			if err := ft.RemountFilesystem(entry.MountPoint); err != nil {
-				PrintWarning("Failed to remount %s: %v", entry.MountPoint, err)
-				PrintWarning("A reboot may be required for changes to take effect")
-			} else {
-				PrintSuccess("Remounted %s", entry.MountPoint)
-			}
+	for _, mountPoint := range modifiedMounts {
+		if err := ft.RemountFilesystem(mountPoint); err != nil {
+			PrintWarning("Failed to remount %s: %v", mountPoint, err)
+			PrintWarning("A reboot may be required for changes to take effect")
+		} else {
+			PrintSuccess("Remounted %s", mountPoint)
 		}
 	}
 
+	return nil
+}
+
+// Verify checks that every ext4 entry carries the noatime optimization.
+func (ft *FstabTuner) Verify() error {
+	entries, err := ft.ParseFstab()
+	if err != nil {
+		return err
+	}
+
+	var missing []string
+	for _, entry := range entries {
+		if entry.IsComment || entry.FSType != "ext4" || entry.MountPoint == "none" {
+			continue
+		}
+		hasNoatime := false
+		for _, opt := range entry.Options {
+			if opt == "noatime" {
+				hasNoatime = true
+				break
+			}
+		}
+		if !hasNoatime {
+			missing = append(missing, entry.MountPoint)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("ext4 mounts without noatime: %s", strings.Join(missing, ", "))
+	}
+
+	PrintSuccess("fstab mount options optimized")
 	return nil
 }
 

@@ -86,10 +86,8 @@ func (at *AuditTuner) RunAudit() error {
 	}
 
 	// 4. Check Sysctl (20 points)
-	// Simple check for swappiness
-	// In a real implementation we would check actual values
-	// For now, let's assume if the config file exists, it's good
-	if FileExists("/etc/sysctl.d/99-vmware-performance.conf") {
+	// Simple check: if the config file this tool writes exists, count it
+	if FileExists(NewSysctlTuner(true).ConfigPath) {
 		PrintSuccess("Sysctl optimizations present (+20)")
 		score += 20
 	} else {

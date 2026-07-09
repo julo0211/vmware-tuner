@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -24,8 +25,9 @@ func (ut *UpdateTuner) Run(hasInternet bool) error {
 	PrintStep("Safe System Update")
 
 	if !hasInternet {
+		// Offline is an expected condition, not a failure
 		PrintWarning("Mode Hors-Ligne activé : Pas de mises à jour système possibles.")
-		return fmt.Errorf("offline mode")
+		return nil
 	}
 
 	// 1. Check Disk Space
@@ -36,60 +38,55 @@ func (ut *UpdateTuner) Run(hasInternet bool) error {
 		return fmt.Errorf("failed to check disk space: %w", err)
 	}
 
-	// Simple check: ensure we have enough bytes (rough approximation from output)
-	// Real implementation would parse strictly. Here we rely on the user seeing the output if we just show it?
-	// No, let's try to be safer.
-	// Output is like:
-	// Avail
-	// 10240000
+	// Output is two lines: a header then the available 1K blocks
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) >= 2 {
-		availStr := strings.TrimSpace(lines[1])
-		var avail int64
-		fmt.Sscanf(availStr, "%d", &avail)
-
-		// df outputs 1K blocks usually
-		availMB := avail / 1024
-		if availMB < 1000 {
-			PrintError("Insufficient disk space! Only %d MB free.", availMB)
-			PrintInfo("At least 1000 MB is recommended for safe updates.")
-			return fmt.Errorf("disk space check failed")
+	if len(lines) < 2 {
+		PrintWarning("Could not parse df output; skipping disk space check")
+	} else {
+		avail, err := strconv.ParseInt(strings.TrimSpace(lines[1]), 10, 64)
+		if err != nil {
+			PrintWarning("Could not parse available space (%q); skipping disk space check", lines[1])
+		} else {
+			availMB := avail / 1024
+			if availMB < 1000 {
+				PrintError("Insufficient disk space! Only %d MB free.", availMB)
+				PrintInfo("At least 1000 MB is recommended for safe updates.")
+				return fmt.Errorf("disk space check failed")
+			}
+			PrintSuccess("Disk space OK (%d MB free)", availMB)
 		}
-		PrintSuccess("Disk space OK (%d MB free)", availMB)
 	}
 
 	// 2. Run Update
 	fmt.Println()
 	PrintInfo("Ready to update system packages.")
-	fmt.Print("Continue? (y/n): ")
-	var resp string
-	fmt.Scanln(&resp)
-	if resp != "y" {
+	if !AskUser("Continue?") {
 		PrintInfo("Cancelled")
 		return nil
 	}
 
-	var updateCmd *exec.Cmd
+	// Commands run interactively, one after the other, without a shell
+	var updateCmds [][]string
 	if ut.Distro.Type == DistroDebian {
-		// Interactive update
-		cmdStr := "apt-get update && apt-get upgrade"
-		updateCmd = exec.Command("bash", "-c", cmdStr)
+		updateCmds = [][]string{{"apt-get", "update"}, {"apt-get", "upgrade"}}
 	} else if ut.Distro.Type == DistroRHEL {
+		manager := "yum"
 		if _, err := exec.LookPath("dnf"); err == nil {
-			updateCmd = exec.Command("dnf", "update")
-		} else {
-			updateCmd = exec.Command("yum", "update")
+			manager = "dnf"
 		}
+		updateCmds = [][]string{{manager, "update"}}
 	} else {
 		return fmt.Errorf("unsupported distribution for auto-update")
 	}
 
-	updateCmd.Stdout = os.Stdout
-	updateCmd.Stderr = os.Stderr
-	updateCmd.Stdin = os.Stdin
-
-	if err := updateCmd.Run(); err != nil {
-		return fmt.Errorf("update failed: %w", err)
+	for _, args := range updateCmds {
+		updateCmd := exec.Command(args[0], args[1:]...)
+		updateCmd.Stdout = os.Stdout
+		updateCmd.Stderr = os.Stderr
+		updateCmd.Stdin = os.Stdin
+		if err := updateCmd.Run(); err != nil {
+			return fmt.Errorf("update failed (%s): %w", strings.Join(args, " "), err)
+		}
 	}
 
 	PrintSuccess("System updated successfully!")
@@ -101,19 +98,27 @@ func (ut *UpdateTuner) Run(hasInternet bool) error {
 			rebootNeeded = true
 		}
 	} else if ut.Distro.Type == DistroRHEL {
-		// needs-restarting -r (yum-utils)
-		if err := exec.Command("needs-restarting", "-r").Run(); err != nil {
-			// Exit code 1 means reboot needed
-			rebootNeeded = true
+		// needs-restarting -r exits 1 when a reboot is required; a missing
+		// binary must not be mistaken for that signal
+		if _, err := exec.LookPath("needs-restarting"); err != nil {
+			PrintInfo("Cannot check reboot requirement (needs-restarting missing; install yum-utils)")
+		} else if err := exec.Command("needs-restarting", "-r").Run(); err != nil {
+			if _, isExit := err.(*exec.ExitError); isExit {
+				rebootNeeded = true
+			} else {
+				PrintWarning("needs-restarting failed: %v", err)
+			}
 		}
 	}
 
 	if rebootNeeded {
 		PrintWarning("A reboot is required to apply updates.")
-		fmt.Print("Reboot now? (y/n): ")
-		fmt.Scanln(&resp)
-		if resp == "y" {
-			exec.Command("reboot").Run()
+		if AskUser("Reboot now?") {
+			PrintInfo("Rebooting system...")
+			if err := RunSilent("reboot"); err != nil {
+				PrintError("Reboot failed: %v — reboot manually", err)
+				return fmt.Errorf("reboot failed: %w", err)
+			}
 		}
 	} else {
 		PrintSuccess("No reboot required.")

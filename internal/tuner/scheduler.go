@@ -3,7 +3,6 @@ package tuner
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -31,21 +30,21 @@ func (st *SchedulerTuner) GetUdevRules() string {
 # This is optimal for VMs as the hypervisor handles I/O scheduling
 
 # For SSDs and virtual disks (rotational=0)
-ACTION=="add|change", KERNEL=="sd[a-z]|nvme[0-9]n[0-9]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]|nvme[0-9]*n[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
 
 # For HDDs (rotational=1) - still use none in VMs
-ACTION=="add|change", KERNEL=="sd[a-z]|nvme[0-9]n[0-9]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]|nvme[0-9]*n[0-9]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="none"
 
 # VMware PVSCSI devices
-ACTION=="add|change", KERNEL=="sd[a-z]", DRIVERS=="vmw_pvscsi", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]", DRIVERS=="vmw_pvscsi", ATTR{queue/scheduler}="none"
 
 # Increase queue depth for better performance
-ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/nr_requests}="256"
-ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/nr_requests}="256"
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]", ATTR{queue/nr_requests}="256"
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/nr_requests}="256"
 
 # Read-ahead optimization (in KB)
-ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{bdi/read_ahead_kb}="256"
-ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{bdi/read_ahead_kb}="256"
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]", ATTR{bdi/read_ahead_kb}="256"
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{bdi/read_ahead_kb}="256"
 `
 }
 
@@ -68,7 +67,7 @@ func (st *SchedulerTuner) Apply(backup *BackupManager) error {
 	}
 
 	// Write udev rules
-	if err := os.WriteFile(st.UdevRulePath, []byte(rules), 0644); err != nil {
+	if err := WriteFileAtomic(st.UdevRulePath, []byte(rules), 0644); err != nil {
 		return fmt.Errorf("failed to write udev rules: %w", err)
 	}
 
@@ -76,17 +75,15 @@ func (st *SchedulerTuner) Apply(backup *BackupManager) error {
 
 	// Reload udev rules
 	PrintInfo("Reloading udev rules...")
-	cmd := exec.Command("udevadm", "control", "--reload-rules")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if err := RunSilent("udevadm", "control", "--reload-rules"); err != nil {
 		PrintWarning("Failed to reload udev rules: %v", err)
-		fmt.Println(string(output))
 	} else {
 		PrintSuccess("Udev rules reloaded")
 	}
 
 	// Apply to current block devices immediately
 	if err := st.ApplyToCurrentDevices(); err != nil {
-		PrintWarning("Some devices may require a reboot for scheduler changes")
+		PrintWarning("Some devices may require a reboot for scheduler changes: %v", err)
 	}
 
 	return nil

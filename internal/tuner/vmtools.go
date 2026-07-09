@@ -57,39 +57,34 @@ func (vt *VMToolsTuner) Apply(hasInternet bool) error {
 	return vt.ensureService()
 }
 
-// ensureService makes sure the service is running
+// ensureService makes sure the service is enabled and running, trying both
+// unit names (open-vm-tools on Debian, vmtoolsd on RHEL).
 func (vt *VMToolsTuner) ensureService() error {
 	if vt.DryRun {
 		return nil
 	}
 
-	// Service name is usually open-vm-tools or vmtoolsd
-	serviceName := "open-vm-tools"
+	names := []string{"open-vm-tools", "vmtoolsd"}
 	if vt.Distro.Type == DistroRHEL {
-		// On RHEL/CentOS it might be vmtoolsd
-		serviceName = "vmtoolsd"
+		names = []string{"vmtoolsd", "open-vm-tools"}
 	}
 
-	PrintInfo("Ensuring %s service is running...", serviceName)
-
-	// Enable
-	exec.Command("systemctl", "enable", serviceName).Run()
-
-	// Start
-	cmd := exec.Command("systemctl", "start", serviceName)
-	if err := cmd.Run(); err != nil {
-		// Try alternative name if failed
-		if serviceName == "open-vm-tools" {
-			serviceName = "vmtoolsd"
-		} else {
-			serviceName = "open-vm-tools"
+	var lastErr error
+	for _, name := range names {
+		PrintInfo("Ensuring %s service is running...", name)
+		if err := RunSilent("systemctl", "enable", name); err != nil {
+			lastErr = err
+			continue
 		}
-		exec.Command("systemctl", "enable", serviceName).Run()
-		exec.Command("systemctl", "start", serviceName).Run()
+		if err := RunSilent("systemctl", "start", name); err != nil {
+			lastErr = err
+			continue
+		}
+		PrintSuccess("VMware Tools service running (%s)", name)
+		return nil
 	}
 
-	PrintSuccess("VMware Tools service configured")
-	return nil
+	return fmt.Errorf("could not start VMware Tools service: %w", lastErr)
 }
 
 // CheckUpdateStatus returns installed, updateAvailable, daysSinceLastUpdate, error
@@ -138,13 +133,4 @@ func (vt *VMToolsTuner) IsUpdateAvailable() bool {
 		}
 	}
 	return false
-}
-
-// UpdateTools attempts to update the package
-func (vt *VMToolsTuner) UpdateTools() error {
-	PrintInfo("Updating open-vm-tools...")
-	if err := vt.Distro.InstallPackage("open-vm-tools"); err != nil {
-		return err
-	}
-	return vt.ensureService()
 }

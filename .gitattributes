@@ -1,0 +1,7 @@
+# Go tooling (gofmt, go build) expects LF; keep it stable regardless of the
+# contributor's OS or core.autocrlf setting.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

@@ -25,7 +25,7 @@ func PrintSuccess(format string, args ...interface{}) {
 }
 
 func PrintError(format string, args ...interface{}) {
-	colorError.Print("✗ ")
+	colorError.Fprint(os.Stderr, "✗ ")
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 }
 
@@ -62,12 +62,54 @@ func CheckConnectivity() bool {
 	for _, url := range endpoints {
 		// HEAD is lightweight (headers only)
 		resp, err := client.Head(url)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			return true
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return true
+			}
 		}
 	}
 
 	return false
+}
+
+// WriteFileAtomic writes data to path via a temp file + rename in the same
+// directory, so a crash mid-write can never leave a truncated system file.
+// If the file already exists its permissions are preserved; otherwise
+// defaultMode is applied.
+func WriteFileAtomic(path string, data []byte, defaultMode os.FileMode) error {
+	mode := defaultMode
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp file in %s: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op once the rename has succeeded
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to write %s: %w", tmpName, err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to chmod %s: %w", tmpName, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to sync %s: %w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("failed to close %s: %w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("failed to replace %s: %w", path, err)
+	}
+	return nil
 }
 
 func CheckRoot() error {

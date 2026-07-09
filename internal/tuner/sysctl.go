@@ -131,8 +131,8 @@ func (st *SysctlTuner) Apply(backup *BackupManager) error {
 		return nil
 	}
 
-	// Write configuration file
-	if err := os.WriteFile(st.ConfigPath, []byte(config), 0644); err != nil {
+	// Write configuration file atomically (it is read again at every boot)
+	if err := WriteFileAtomic(st.ConfigPath, []byte(config), 0644); err != nil {
 		return fmt.Errorf("failed to write sysctl config: %w", err)
 	}
 

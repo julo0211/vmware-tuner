@@ -21,7 +21,9 @@ func NewNetworkTuner(dryRun bool) *NetworkTuner {
 	}
 }
 
-// GetSystemdService returns the systemd service for network tuning
+// GetSystemdService returns the systemd service for network tuning.
+// The interface filter matches en* (ens/enp/eno predictable naming) and
+// eth*; the ethtool driver check then restricts changes to vmxnet3.
 func (nt *NetworkTuner) GetSystemdService() string {
 	return `[Unit]
 Description=Network Performance Tuning for VMware
@@ -30,16 +32,16 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-RemainOnExit=yes
+RemainAfterExit=yes
 
 # Increase ring buffers (ONLY for vmxnet3 to avoid e1000 hangs)
-ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(ens|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -G $iface rx 4096 tx 4096 2>/dev/null || true; fi; done'
+ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(en|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -G $iface rx 4096 tx 4096 2>/dev/null || true; fi; done'
 
 # Enable hardware offloading features (ONLY for vmxnet3)
-ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(ens|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -K $iface gso on gro on tso on 2>/dev/null || true; fi; done'
+ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(en|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -K $iface gso on gro on tso on 2>/dev/null || true; fi; done'
 
 # Set interrupt coalescing (ONLY for vmxnet3)
-ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(ens|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -C $iface rx-usecs 10 tx-usecs 10 2>/dev/null || true; fi; done'
+ExecStart=/bin/bash -c 'for iface in $(/usr/bin/ls /sys/class/net/ | /usr/bin/grep -E "^(en|eth)"); do if /usr/sbin/ethtool -i $iface | /usr/bin/grep -q "driver: vmxnet3"; then /usr/sbin/ethtool -C $iface rx-usecs 10 tx-usecs 10 2>/dev/null || true; fi; done'
 
 [Install]
 WantedBy=multi-user.target
@@ -65,7 +67,7 @@ func (nt *NetworkTuner) Apply(backup *BackupManager) error {
 	}
 
 	// Write systemd service
-	if err := os.WriteFile(nt.ServicePath, []byte(service), 0644); err != nil {
+	if err := WriteFileAtomic(nt.ServicePath, []byte(service), 0644); err != nil {
 		return fmt.Errorf("failed to write network service: %w", err)
 	}
 
@@ -73,26 +75,26 @@ func (nt *NetworkTuner) Apply(backup *BackupManager) error {
 
 	// Reload systemd
 	PrintInfo("Reloading systemd daemon...")
-	cmd := exec.Command("systemctl", "daemon-reload")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if err := RunSilent("systemctl", "daemon-reload"); err != nil {
 		PrintWarning("Failed to reload systemd: %v", err)
-		fmt.Println(string(output))
 	}
 
 	// Enable the service
 	PrintInfo("Enabling network tuning service...")
-	cmd = exec.Command("systemctl", "enable", "network-tuning.service")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		PrintWarning("Failed to enable service: %v", err)
-		fmt.Println(string(output))
+	enableErr := RunSilent("systemctl", "enable", "network-tuning.service")
+	if enableErr != nil {
+		PrintWarning("Failed to enable service: %v", enableErr)
 	}
 
 	// Start the service (apply changes now)
 	PrintInfo("Starting network tuning service...")
-	cmd = exec.Command("systemctl", "start", "network-tuning.service")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		PrintWarning("Failed to start service: %v", err)
-		fmt.Println(string(output))
+	startErr := RunSilent("systemctl", "start", "network-tuning.service")
+	if startErr != nil {
+		PrintWarning("Failed to start service: %v", startErr)
+		if enableErr != nil {
+			PrintError("Service neither started nor enabled: network tuning is NOT active")
+			return fmt.Errorf("network tuning service could not be enabled or started")
+		}
 		PrintWarning("Network tuning will be applied on next boot")
 	} else {
 		PrintSuccess("Network tuning applied immediately")
@@ -143,7 +145,8 @@ func (nt *NetworkTuner) ShowCurrent() error {
 	return nil
 }
 
-// getNetworkInterfaces returns a list of network interfaces
+// getNetworkInterfaces returns ethernet-style interfaces (en*/eth*),
+// covering both legacy (eth0) and predictable (ens192, enp0s3, eno1) names.
 func (nt *NetworkTuner) getNetworkInterfaces() ([]string, error) {
 	entries, err := os.ReadDir("/sys/class/net")
 	if err != nil {
@@ -153,15 +156,14 @@ func (nt *NetworkTuner) getNetworkInterfaces() ([]string, error) {
 	var interfaces []string
 	for _, entry := range entries {
 		name := entry.Name()
-		// Filter typical ethernet interfaces
-		if strings.HasPrefix(name, "ens") || strings.HasPrefix(name, "eth") {
+		if strings.HasPrefix(name, "en") || strings.HasPrefix(name, "eth") {
 			interfaces = append(interfaces, name)
 		}
 	}
 	return interfaces, nil
 }
 
-// Verify checks if the network tuning service exists
+// Verify checks that the network tuning service exists and is enabled.
 func (nt *NetworkTuner) Verify() error {
 	if _, err := os.Stat(nt.ServicePath); os.IsNotExist(err) {
 		return fmt.Errorf("network tuning service not found: %s", nt.ServicePath)
@@ -169,61 +171,14 @@ func (nt *NetworkTuner) Verify() error {
 
 	PrintSuccess("Network tuning service exists")
 
-	// Check if service is enabled
-	cmd := exec.Command("systemctl", "is-enabled", "network-tuning.service")
-	if output, err := cmd.Output(); err == nil {
-		status := strings.TrimSpace(string(output))
-		if status == "enabled" {
-			PrintSuccess("Network tuning service is enabled")
-		} else {
-			PrintWarning("Network tuning service is not enabled")
-		}
+	// `systemctl is-enabled` exits non-zero for a disabled unit while still
+	// printing the state, so the output must be read regardless of the error
+	out, _ := exec.Command("systemctl", "is-enabled", "network-tuning.service").CombinedOutput()
+	status := strings.TrimSpace(string(out))
+	if status != "enabled" {
+		return fmt.Errorf("network tuning service is not enabled (state: %s)", status)
 	}
 
-	return nil
-}
-
-// CheckPacketDrops checks for packet drops on all interfaces using ethtool -S
-func (nt *NetworkTuner) CheckPacketDrops() error {
-	PrintStep("Checking for network packet drops")
-
-	interfaces, err := nt.getNetworkInterfaces()
-	if err != nil {
-		return err
-	}
-
-	for _, iface := range interfaces {
-		fmt.Printf("Interface: %s\n", iface)
-
-		// Use RunCommandSilent from exec_utils (we need to export it or duplicate logic if not exported?
-		// Actually I added RunCommandSilent to generic package, let's check if I can use it.
-		// It is in the same package 'tuner', so yes.)
-		output, err := RunCommandSilent("ethtool", "-S", iface)
-		if err != nil {
-			PrintWarning("  Could not get statistics: %v", err)
-			continue
-		}
-
-		lines := strings.Split(output, "\n")
-		dropsFound := false
-		for _, line := range lines {
-			// Look for drop or error keywords
-			if strings.Contains(line, "drop") || strings.Contains(line, "error") {
-				parts := strings.Fields(line)
-				if len(parts) >= 2 {
-					// format usually: "rx_dropped: 123"
-					valStr := parts[len(parts)-1]
-					if valStr != "0" {
-						PrintWarning("  %s", strings.TrimSpace(line))
-						dropsFound = true
-					}
-				}
-			}
-		}
-
-		if !dropsFound {
-			PrintSuccess("  No packet drops or errors detected")
-		}
-	}
+	PrintSuccess("Network tuning service is enabled")
 	return nil
 }
