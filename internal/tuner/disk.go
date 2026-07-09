@@ -3,6 +3,7 @@ package tuner
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -134,7 +135,10 @@ func (dt *DiskTuner) ExpandRoot(hasInternet bool) error {
 	PrintSuccess("Système de fichiers étendu avec succès !")
 
 	// Show new size
-	exec.Command("df", "-h", "/").Run()
+	dfCmd := exec.Command("df", "-h", "/")
+	dfCmd.Stdout = os.Stdout
+	dfCmd.Stderr = os.Stderr
+	dfCmd.Run()
 
 	return nil
 }

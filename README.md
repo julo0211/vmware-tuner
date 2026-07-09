@@ -55,11 +55,12 @@ The tool provides a unified interactive menu with **16 modules**:
 ## 📥 Installation
 
 ### Option 1: Download Binary (Air-Gap)
-Download the latest `linux-amd64` release and transfer it to your server.
+Download `vmware-tuner-linux-amd64` (and `SHA256SUMS` to verify it) from the latest GitHub Release, then transfer it to your server.
 
 ```bash
-chmod +x vmware-tuner-v1.1.0-linux-amd64
-sudo mv vmware-tuner-v1.1.0-linux-amd64 /usr/local/bin/vmware-tuner
+sha256sum -c SHA256SUMS
+chmod +x vmware-tuner-linux-amd64
+sudo mv vmware-tuner-linux-amd64 /usr/local/bin/vmware-tuner
 sudo vmware-tuner
 ```
 
